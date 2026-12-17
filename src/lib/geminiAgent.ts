@@ -1,6 +1,7 @@
 import { applyChatEdit, safetyCheck, validateFormSchema } from "./agent";
 import { FIELD_TYPES, FormDef, FormField, FormStyle, slugify, uid } from "./types";
 import { FORM_STYLE_PRESETS } from "./themes";
+import { retrieveNicheContext } from "./nicheRag";
 
 /**
  * Real AI provider path (server-only). Gemini understands arbitrary
@@ -42,6 +43,8 @@ export function buildEditPrompt(
     '3) {"action":"clarify","question":"<one specific follow-up question>","options":["<suggested answer>","..."]}.',
     "Use action=\"create\" ONLY when the user asks to create/build a brand-new form for a new event or purpose (e.g. 'Shobhit University farewell registration form बनाना है'). Otherwise use action=\"edit\" and preserve unrelated fields and existing field IDs.",
     "Ask a clarification question ONLY when an edit command is genuinely vague (e.g. 'subjects change karo' without saying which options). Never clarify when the user already gave enough details.",
+    "SINGLE-OPTION RESTRICTION RULE: Never emit a dropdown/radio/checkboxes field with fewer than 2 options. If the user says a form is ONLY for one value (e.g. 'only B.Tech CSE, no other branch'), REMOVE that selector field and record the fixed scope in form.style.badge and/or form.description.",
+    "ANTI-HALLUCINATION RULE: Ground field names and dropdown options in the retrieved domain context and the user's words. Never invent unrequested fields, prices, or sensitive credential fields.",
     "Field types allowed: " + FIELD_TYPES.map((t) => t.value).join(", ") + ".",
     "Choice fields (dropdown/radio/checkboxes) need at least 2 options.",
     "TIERED PRICING RULE: Never put more than one payment field on a form! For tiered pricing or merch add-ons (e.g. '₹400 without hoodie and ₹750 with hoodie'), create ONE radio/dropdown field with options + optionPrices map (e.g. {\"Without Hoodie (₹400)\":400,\"With Hoodie (₹750)\":750}), optionally a conditional size field (condition: {fieldId:<tierFieldId>, equals:\"With Hoodie (₹750)\"}), and ONE payment field with amount:<minPrice> and priceFieldId:<tierFieldId>.",
@@ -49,7 +52,9 @@ export function buildEditPrompt(
     `THEME ENGINE: You may set form.theme (#RRGGBB) and form.style ({template: ${FORM_STYLE_PRESETS.map((p) => p.id).join("|")}, surface: paper|warm|tinted|dark, font: sans|serif|mono, radius: sharp|rounded|pill, header: bar|banner|clean, badge?: string}).`,
     "Never add password, OTP, PIN, CVV, card-number or banking-credential fields.",
   ].join("\n");
+  const rag = retrieveNicheContext(command, form);
   const user = [
+    rag.promptBlock,
     `Current form schema:\n${JSON.stringify(form)}`,
     history.length ? `Recent chat:\n${history.slice(-6).map((m) => `${m.role}: ${m.text}`).join("\n")}` : "",
     context
@@ -249,24 +254,50 @@ export async function callGeminiEdit(args: {
   const model = args.model ?? process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL;
   const { system, user } = buildEditPrompt(args.form, args.command, args.context, args.history);
   const doFetch = args.fetchImpl ?? fetch;
-  const res = await doFetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: user }] }],
-        generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
-      }),
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+  async function requestGemini(promptText: string): Promise<string> {
+    let lastStatus = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await doFetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey! },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: promptText }] }],
+          generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => null) as
+          { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
+        const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+        if (!text) throw new Error("Gemini returned no text");
+        return text;
+      }
+      lastStatus = res.status;
+      if ((res.status === 429 || res.status === 503) && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      break;
     }
-  );
-  if (!res.ok) throw new Error(`Gemini API failed (${res.status})`);
-  const data = await res.json().catch(() => null) as
-    { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null;
-  const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  if (!text) throw new Error("Gemini returned no text");
-  return parseAiEditResponse(text, args.form);
+    throw new Error(`Gemini API failed (${lastStatus})`);
+  }
+
+  const rawText = await requestGemini(user);
+  try {
+    return parseAiEditResponse(rawText, args.form);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Invalid schema";
+    if (/Blocked for safety/i.test(msg)) throw err;
+    // One self-repair pass when Gemini emits a near-valid schema (e.g. 1-option dropdown)
+    const repairedText = await requestGemini(
+      `${user}\n\nYour previous JSON failed validation: "${msg}". ` +
+      `Fix that exact issue (for example, remove any 1-option choice field and move that fixed value into style.badge/description) and return valid JSON.`
+    );
+    return parseAiEditResponse(repairedText, args.form);
+  }
 }
 
 /** Local parser fallback, labelled; supports create-from-chat, edits, and clarifications. */

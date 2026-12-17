@@ -1,5 +1,6 @@
 import { FormDef, FormField, FieldType, FormStyle, slugify, uid } from "./types";
 import { FORM_STYLE_PRESETS, getFormPreset } from "./themes";
+import { retrieveNicheContext } from "./nicheRag";
 
 /**
  * Custom AI agent — local deterministic implementation + shared validation.
@@ -370,7 +371,7 @@ const CONCEPT_PATTERNS: Record<Concept, RegExp> = {
   document: /\b(resume|cv|document|upload|certificate|marksheet|dastavej)\b|दस्तावेज़|प्रमाणपत्र/,
   consent: /\b(consent|agree|terms|permission|anumati|sahmati)\b|सहमति|अनुमति/,
   time: /\b(time|samay)\b|समय/,
-  course: /\b(course|pathyakram)\b|कोर्स|पाठ्यक्रम/,
+  course: /\b(course|pathyakram|branch|department|dept|b\.?tech|stream|program)\b|कोर्स|पाठ्यक्रम|ब्रांच|विभाग|बीटेक/,
 };
 
 function conceptsIn(text: string): Set<Concept> {
@@ -428,6 +429,7 @@ function matchFields(fields: FormField[], instruction: string): FormField[] {
 const REMOVE_RE = /\b(remove|delete|hatao|hatado|hata do|hata|nikalo|nikal do|delete karo|remove karo|mitao|mita do)\b|हटा दो|हटाओ|हटा|निकाल दो|निकालो|डिलीट करो|डिलीट|मिटा दो/;
 const ADD_RE = /\b(add|include|jodo|jod do|joddo|add karo|shamil karo|lagao|laga do)\b|जोड़ो|जोड़ दो|जोड़|शामिल करो|लगाओ|लगा दो/;
 const SECTION_RE = /\b(section|group|hissa|wala hissa|sare|saare|sab|all|poora|pura)\b|सेक्शन|हिस्सा|सारे|सब|पूरे|पूरा/;
+const RESTRICTION_RE = /\b(only|exclusively|no other|just for)\b|सिर्फ|केवल|कोई और .*नहीं|ही है/i;
 
 const CHOICE_TYPES: FieldType[] = ["dropdown", "radio", "checkboxes"];
 const CHANGE_RE = /\b(change|badlo|badal do|badlao|change karo|update karo|edit karo)\b|बदलो|बदल दो|बदलाव/;
@@ -611,6 +613,58 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       changed: true,
       steps: ["Configured tiered registration options", "Linked Razorpay amount to selected tier"],
     };
+  }
+
+  // 4b. Grounded niche restriction / specialization ("only B.Tech CSE, no other branch" or "only B.Tech")
+  if (RESTRICTION_RE.test(rawText)) {
+    const rag = retrieveNicheContext(rawText, next);
+    const specificEntity = rag.detectedEntities.find((e) => !e.options) ?? rag.detectedEntities[0];
+    if (specificEntity) {
+      const targetFields = matchFields(next.fields, rawText);
+      const branchField = targetFields[0] ?? next.fields.find((f) => /branch|course|department|stream|exam/i.test(f.label));
+      if (specificEntity.options && specificEntity.options.length >= 2) {
+        if (branchField) {
+          branchField.label = `${specificEntity.canonical} branch`;
+          branchField.type = "dropdown";
+          branchField.options = specificEntity.options;
+        } else {
+          next.fields.splice(Math.min(3, next.fields.length), 0, field(`${specificEntity.canonical} branch`, "dropdown", true, { options: specificEntity.options }));
+        }
+        touch();
+        return {
+          form: next,
+          reply: `Updated branch options for ${specificEntity.canonical} (${specificEntity.options.join(", ")}).`,
+          changed: true,
+          steps: [`Matched ${specificEntity.canonical} niche pack`, `Set ${specificEntity.options.length} verified branch options`],
+        };
+      }
+      // Single-value restriction (e.g. "only B.Tech CSE"): remove redundant selector and pin scope on header
+      if (branchField && !branchField.optionPrices) {
+        const removedId = branchField.id;
+        next.fields = next.fields
+          .filter((f) => f.id !== removedId)
+          .map((f) => (f.condition?.fieldId === removedId ? { ...f, condition: undefined } : f));
+      }
+      next.style = {
+        ...(next.style ?? { template: "classic", surface: "paper", font: "sans", radius: "rounded", header: "bar" }),
+        badge: specificEntity.canonical,
+      };
+      if (!next.description.toLowerCase().includes(specificEntity.canonical.toLowerCase())) {
+        next.description = next.description
+          ? `${next.description.replace(/\s+$/, "")} (${specificEntity.canonical} only)`
+          : `For ${specificEntity.canonical} only.`;
+      }
+      touch();
+      return {
+        form: next,
+        reply: `${branchField ? `Removed “${branchField.label}” selector and locked` : "Locked"} form scope to ${specificEntity.canonical}.`,
+        changed: true,
+        steps: [
+          `Detected single-program scope: ${specificEntity.canonical}`,
+          branchField ? `Removed redundant ${branchField.label} field` : "Updated form badge & description",
+        ],
+      };
+    }
   }
 
   // 5. Rename title: rename to X / naam badlo X / नाम बदलो X / title X / call it X

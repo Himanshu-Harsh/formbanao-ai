@@ -104,4 +104,33 @@ describe("Gemini structured edit/clarify", () => {
       expect(r.form.style?.template).toBe("fest");
     }
   });
+
+  it("injects grounded niche RAG context and self-repairs 1-option dropdown responses", async () => {
+    const { user } = buildEditPrompt(base, "ये सिर्फ बीटेक कंप्यूटर साइंस के लिए ही है");
+    expect(user).toContain("RETRIEVED DOMAIN CONTEXT");
+    expect(user).toContain("B.Tech CSE");
+
+    const invalidOnce = JSON.parse(JSON.stringify(base));
+    invalidOnce.fields.find((f: { label: string }) => f.label === "Class").options = ["Only one"];
+    const validRepaired = JSON.parse(JSON.stringify(base));
+    validRepaired.fields = validRepaired.fields.filter((f: { label: string }) => f.label !== "Class");
+    validRepaired.style = { template: "classic", surface: "paper", font: "sans", radius: "rounded", header: "bar", badge: "B.Tech CSE" };
+
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(geminiReply({ action: "edit", form: invalidOnce, message: "Restricted" }))
+      .mockResolvedValueOnce(geminiReply({ action: "edit", form: validRepaired, message: "Removed redundant selector." }));
+
+    const res = await callGeminiEdit({
+      form: base,
+      command: "ये सिर्फ बीटेक कंप्यूटर साइंस के लिए ही है",
+      apiKey: "test-key",
+      fetchImpl: fetchImpl as never,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(res.action).toBe("edit");
+    expect(res.mode).toBe("gemini");
+    if (res.action === "edit") {
+      expect(res.form.style?.badge).toBe("B.Tech CSE");
+    }
+  });
 });

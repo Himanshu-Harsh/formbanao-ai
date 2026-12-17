@@ -213,4 +213,20 @@ describe("Hindi spoken numbers, tiered pricing, create-in-chat & theme engine", 
     const vars = formSurfaceVars(dark.form) as Record<string, string>;
     expect(vars["--ft-bg"]).toBe("#15171e");
   });
+
+  it("handles B.Tech specialization and Hindi single-branch restriction without failing", () => {
+    const { form: farewell } = generateFormFromPrompt("Shobhit University farewell registration 400 without hoodie and 750 with hoodie");
+    const btech = applyChatEdit(farewell, "it's for btech only so no other branches");
+    expect(btech.changed).toBe(true);
+    const branchField = btech.form.fields.find((f) => f.label === "B.Tech branch");
+    expect(branchField?.type).toBe("dropdown");
+    expect(branchField?.options).toContain("B.Tech CSE");
+    expect(branchField?.options).toContain("B.Tech ECE");
+
+    const cseOnly = applyChatEdit(btech.form, "ये सिर्फ बीटेक कंप्यूटर साइंस के लिए ही है, तो कोई और ब्रांच या कोर्स नहीं है इसमें");
+    expect(cseOnly.changed).toBe(true);
+    expect(cseOnly.form.fields.some((f) => f.label === "B.Tech branch")).toBe(false);
+    expect(cseOnly.form.style?.badge).toBe("B.Tech CSE");
+    expect(validateFormSchema(cseOnly.form)).toEqual([]);
+  });
 });
