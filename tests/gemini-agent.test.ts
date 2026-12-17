@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { generateFormFromPrompt } from "@/lib/agent";
 import {
-  buildEditPrompt, callGeminiEdit, localFallbackEdit, parseAiEditResponse, resolveChatEdit,
+  buildContextEnvelope, buildEditPrompt, callGeminiEdit, localFallbackEdit, parseAiEditResponse, resolveChatEdit, resolveFormGeneration,
 } from "@/lib/geminiAgent";
 
 const base = generateFormFromPrompt("admission form student name, class, subjects, parent mobile, preferred batch").form;
@@ -132,5 +132,84 @@ describe("Gemini structured edit/clarify", () => {
     if (res.action === "edit") {
       expect(res.form.style?.badge).toBe("B.Tech CSE");
     }
+  });
+
+  it("falls back Gemini -> OpenRouter while preserving pinned constraints, RAG, and chat history", async () => {
+    const edited = JSON.parse(JSON.stringify(base));
+    edited.title = "B.Tech CSE Admission";
+    edited.style = { template: "classic", surface: "paper", font: "sans", radius: "rounded", header: "bar", badge: "B.Tech CSE" };
+    const history = [
+      { role: "you", text: "Make it for B.Tech CSE only" },
+      { role: "agent", text: "[Gemini] Updated scope to B.Tech CSE." },
+    ];
+
+    const fetchImpl = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return { ok: false, status: 429, json: async () => ({}) } as Response;
+      }
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({ action: "edit", form: edited, message: "Renamed via OpenRouter." }) } }],
+        }),
+      } as Response;
+    });
+
+    const res = await resolveChatEdit({
+      form: base,
+      command: "Rename to B.Tech CSE Admission",
+      history,
+      env: { AI_MODE: "gemini", GEMINI_API_KEY: "g-key", OPENROUTER_API_KEY: "or-key" } as unknown as NodeJS.ProcessEnv,
+      fetchImpl: fetchImpl as never,
+    });
+
+    expect(res.mode).toBe("openrouter");
+    expect(res.attemptedProviders).toEqual(["gemini", "openrouter"]);
+    expect(res.fallbackReason).toContain("429");
+    const openRouterCall = fetchImpl.mock.calls.find(([u]) => String(u).includes("openrouter.ai"))!;
+    const body = JSON.parse((openRouterCall[1] as unknown as RequestInit).body as string);
+    expect(body.messages[1].content).toContain("PINNED SESSION CONTEXT");
+    expect(body.messages[1].content).toContain("Make it for B.Tech CSE only");
+    expect(body.messages[1].content).toContain("RETRIEVED DOMAIN CONTEXT");
+  });
+
+  it("preserves prior user turn context when falling back all the way to local RAG", async () => {
+    const fetchImpl = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response);
+    const res = await resolveChatEdit({
+      form: base,
+      command: "2000 per subject",
+      history: [{ role: "you", text: "Add back paper subjects" }],
+      env: { AI_MODE: "gemini", GEMINI_API_KEY: "g-key", OPENROUTER_API_KEY: "or-key" } as unknown as NodeJS.ProcessEnv,
+      fetchImpl: fetchImpl as never,
+    });
+    expect(res.mode).toBe("local-fallback");
+    expect(res.attemptedProviders).toEqual(["gemini", "openrouter", "local-fallback"]);
+    expect(res.action).toBe("edit");
+    if (res.action === "edit") {
+      const pay = res.form.fields.find((f) => f.type === "payment");
+      expect(pay?.amount).toBe(2000);
+    }
+  });
+
+  it("supports OpenRouter fallback in resolveFormGeneration and buildContextEnvelope", async () => {
+    const envWithScope = buildContextEnvelope({ ...base, limit: 50 }, "Add email", null, [{ role: "you", text: "hello" }]);
+    expect(envWithScope.pinnedConstraints.some((c) => c.includes("Capacity limit: 50"))).toBe(true);
+
+    const generated = JSON.parse(JSON.stringify(base));
+    generated.title = "OpenRouter Workshop";
+    const fetchImpl = vi.fn(async () => ({
+      ok: true, status: 200,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({ action: "create", form: generated, message: "Created via OpenRouter." }) } }],
+      }),
+    }) as Response);
+
+    const out = await resolveFormGeneration({
+      prompt: "Make a workshop form",
+      env: { AI_MODE: "gemini", OPENROUTER_API_KEY: "or-key" } as unknown as NodeJS.ProcessEnv,
+      fetchImpl: fetchImpl as never,
+    });
+    expect(out.mode).toBe("openrouter");
+    expect(out.form.title).toBe("OpenRouter Workshop");
   });
 });
