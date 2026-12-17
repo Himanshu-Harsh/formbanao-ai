@@ -58,6 +58,10 @@
 .chat-box textarea { width: 100%; resize: none; padding: 4px; outline: none; }
 .chat-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--active); }
 .chat-box .btn-primary { padding: 8px; }
+.waveform-bar { display: inline-block; width: 3px; height: 20px; border-radius: 999px; background: var(--accent); transform-origin: center; }
+@media (prefers-reduced-motion:no-preference) {
+  .waveform-bar { transition: transform .08s ease-out, opacity .08s ease-out; }
+}
 .outline-list button:not(.btn-ghost) { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 44px; text-align: left; font-weight: 550; border-radius: 10px; padding: 12px; }
 .viewport { padding: 20px clamp(16px, 3vw, 48px) 48px; }
 .preview { min-width: 0; max-width: 640px; margin: auto; font-size: 13px; font-weight: 550; }

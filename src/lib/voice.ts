@@ -1,12 +1,4 @@
-import type { VoiceLanguageMode } from "./voiceTranscribe";
-
-export const VOICE_LANG_STORAGE_KEY = "formbanao-voice-lang";
-
-export const VOICE_LANGUAGES: { id: VoiceLanguageMode; label: string; speechLang: string; hint: string }[] = [
-  { id: "hinglish", label: "Hinglish", speechLang: "en-IN", hint: "Mixed Hindi + English (HD audio when AI is configured)" },
-  { id: "hi-IN", label: "हिन्दी", speechLang: "hi-IN", hint: "Hindi voice typing" },
-  { id: "en-IN", label: "English", speechLang: "en-IN", hint: "Indian English voice typing" },
-];
+export const WAVEFORM_BAR_COUNT = 16;
 
 export interface BrowserSpeechRecognitionEvent extends Event {
   resultIndex: number;
@@ -45,6 +37,12 @@ export function isAndroidBrowser(): boolean {
   return typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 }
 
+/** Fallback locale for browser SpeechRecognition when server transcription is unconfigured. */
+export function defaultSpeechLocale(): string {
+  if (typeof navigator === "undefined") return "en-IN";
+  return navigator.language?.toLowerCase().startsWith("hi") ? "hi-IN" : "en-IN";
+}
+
 /** Joins existing user-typed prefix with finalized and interim speech chunks cleanly. */
 export function mergeVoiceTranscript(prefix: string, committed: string, interim = ""): string {
   const spoken = [committed.trim(), interim.trim()].filter(Boolean).join(" ").trim();
@@ -63,6 +61,49 @@ export function dedupeFinalChunk(existingCommitted: string, incomingFinal: strin
   return `${prev} ${clean}`;
 }
 
+/** Computes normalized 0..1 RMS amplitude from Web Audio byte time-domain data (128 = silence). */
+export function computeRmsLevel(timeDomainBytes: Uint8Array): number {
+  if (!timeDomainBytes.length) return 0;
+  let sumSq = 0;
+  for (let i = 0; i < timeDomainBytes.length; i++) {
+    const centered = (timeDomainBytes[i] - 128) / 128;
+    sumSq += centered * centered;
+  }
+  return Math.min(1, Math.sqrt(sumSq / timeDomainBytes.length) * 3.2);
+}
+
+/** Maps live frequency/time bytes + RMS level into normalized 0.18..1.0 waveform bar scales. */
+export function sampleWaveformBars(freqBytes: Uint8Array, rms: number, count = WAVEFORM_BAR_COUNT): number[] {
+  const bars: number[] = [];
+  const step = Math.max(1, Math.floor((freqBytes.length * 0.55) / count));
+  for (let i = 0; i < count; i++) {
+    const bin = freqBytes[Math.min(freqBytes.length - 1, i * step)] ?? 0;
+    const freqNorm = bin / 255;
+    const energy = Math.min(1, Math.max(freqNorm * 0.75 + rms * 0.55, 0.16));
+    bars.push(Number(energy.toFixed(2)));
+  }
+  return bars;
+}
+
+/** Pure VAD silence check: returns true once user has spoken and paused long enough, or hit max duration. */
+export function shouldAutoStopVad(input: {
+  now: number;
+  startedAt: number;
+  speechStartedAt: number | null;
+  lastSpeechAt: number | null;
+  silenceMs?: number;
+  minSpeechMs?: number;
+  maxDurationMs?: number;
+}): boolean {
+  const silenceMs = input.silenceMs ?? 1700;
+  const minSpeechMs = input.minSpeechMs ?? 550;
+  const maxDurationMs = input.maxDurationMs ?? 60000;
+  if (input.now - input.startedAt >= maxDurationMs) return true;
+  if (input.speechStartedAt === null || input.lastSpeechAt === null) return false;
+  if (input.lastSpeechAt - input.speechStartedAt < minSpeechMs) return false;
+  return input.now - input.lastSpeechAt >= silenceMs;
+}
+
 function encodeMonoWav(samples: Float32Array, sampleRate: number): ArrayBuffer {
   const buffer = new ArrayBuffer(44 + samples.length * 2);
   const view = new DataView(buffer);
@@ -71,7 +112,7 @@ function encodeMonoWav(samples: Float32Array, sampleRate: number): ArrayBuffer {
   };
   writeStr(0, "RIFF");
   view.setUint32(4, 36 + samples.length * 2, true);
-  writeStr(8, "WAVE");
+  view.setUint8(8, 87); view.setUint8(9, 65); view.setUint8(10, 86); view.setUint8(11, 69); // WAVE
   writeStr(12, "fmt ");
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true); // PCM

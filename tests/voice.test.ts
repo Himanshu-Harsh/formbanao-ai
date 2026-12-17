@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { dedupeFinalChunk, mergeVoiceTranscript } from "@/lib/voice";
+import { computeRmsLevel, dedupeFinalChunk, mergeVoiceTranscript, sampleWaveformBars, shouldAutoStopVad } from "@/lib/voice";
 import { buildTranscribeInstruction, transcribeAudio } from "@/lib/voiceTranscribe";
 import { POST as transcribePost } from "@/app/api/ai/transcribe/route";
 
@@ -17,13 +17,35 @@ describe("voice transcript helpers", () => {
     expect(dedupeFinalChunk("Add parent", "parent")).toBe("Add parent");
     expect(dedupeFinalChunk("Add parent", "email optional")).toBe("Add parent email optional");
   });
+
+  it("computes live RMS waveform levels and triggers VAD auto-stop after silence", () => {
+    const silence = new Uint8Array(64).fill(128);
+    expect(computeRmsLevel(silence)).toBe(0);
+    const loud = new Uint8Array(64).fill(200);
+    expect(computeRmsLevel(loud)).toBeGreaterThan(0.5);
+
+    const bars = sampleWaveformBars(new Uint8Array([0, 128, 255, 64, 180, 90, 210, 40]), 0.4, 8);
+    expect(bars).toHaveLength(8);
+    expect(bars.every((b) => b >= 0.16 && b <= 1)).toBe(true);
+
+    // Before speech starts: never auto-stop early
+    expect(shouldAutoStopVad({ now: 3000, startedAt: 0, speechStartedAt: null, lastSpeechAt: null })).toBe(false);
+    // Speech started and active: do not stop
+    expect(shouldAutoStopVad({ now: 2000, startedAt: 0, speechStartedAt: 300, lastSpeechAt: 1800 })).toBe(false);
+    // Speech lasted >550ms and silent >= 1700ms: auto-stop & send
+    expect(shouldAutoStopVad({ now: 4000, startedAt: 0, speechStartedAt: 300, lastSpeechAt: 2200 })).toBe(true);
+    // Max 60s cap
+    expect(shouldAutoStopVad({ now: 60000, startedAt: 0, speechStartedAt: null, lastSpeechAt: null })).toBe(true);
+  });
 });
 
 describe("server audio transcription (Gemini -> OpenRouter)", () => {
-  it("builds language-specific instructions with domain vocabulary hints", () => {
+  it("builds auto-detect and language-specific instructions with domain vocabulary hints", () => {
+    const auto = buildTranscribeInstruction("auto");
+    expect(auto).toContain("Automatically detect");
+    expect(auto).toContain("B.Tech CSE");
     const hinglish = buildTranscribeInstruction("hinglish");
     expect(hinglish).toContain("Hinglish");
-    expect(hinglish).toContain("B.Tech CSE");
     expect(buildTranscribeInstruction("hi-IN")).toContain("Devanagari");
     expect(buildTranscribeInstruction("en-IN")).toContain("Indian English");
   });
