@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+html { scroll-behavior: smooth; }
+body { @apply bg-lavender text-navy antialiased; font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+* { box-sizing: border-box; }
+button, a, input, select, textarea { transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+:focus-visible { outline: 3px solid rgba(102,85,217,.45); outline-offset: 2px; border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+.input { @apply w-full rounded-xl border border-bordergrey bg-white px-3 py-2.5 text-base text-navy placeholder:text-slate2/70 min-h-[44px]; }
+.input:focus { @apply border-royal; box-shadow: 0 0 0 3px rgba(102,85,217,.18); outline: none; }
+.btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-semibold min-h-[44px] text-sm; }
+.btn-primary { @apply btn bg-royal text-white hover:bg-[#5546c4]; }
+.btn-ghost { @apply btn bg-white border border-bordergrey text-navy hover:border-royal hover:text-royal; }
+.btn-danger { @apply btn bg-white border border-red-200 text-red-700 hover:bg-red-50; }
+.card { @apply bg-white rounded-2xl border border-bordergrey shadow-soft; }
+.chip { @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold; }
+.label { @apply block text-sm font-semibold text-navy mb-1.5; }
+.help { @apply text-xs text-slate2 mt-1; }
+.sheet-grid th { @apply sticky top-0 bg-navy text-white text-left px-3 py-2 text-xs font-semibold whitespace-nowrap z-10; }
+.sheet-grid td { @apply px-3 py-2 text-sm border-b border-bordergrey whitespace-nowrap align-top; }
+.sheet-grid tr:nth-child(even) td { background: #FAFAFE; }
+p, span, h1, h2, h3, td, th, label { overflow-wrap: break-word; }
+select, input, textarea { max-width: 100%; }
+.chip { white-space: normal; }
+.grid > * { min-width: 0; }
+p, span { overflow-wrap: anywhere; }

@@ -1,0 +1,33 @@
+import { Payment, uid } from "./types";
+
+/**
+ * Razorpay integration boundary.
+ * - PAYMENT_MODE=simulate (default): local simulated checkout, no real money.
+ * - PAYMENT_MODE=razorpay: server routes create real orders with
+ *   RAZORPAY_KEY_ID/KEY_SECRET, verify signatures, and handle webhooks.
+ * The UI calls the same helpers either way.
+ */
+export const PAYMENT_METHODS = ["UPI", "Card", "Netbanking", "Wallet"] as const;
+
+export function simulateOrder(amount: number): { orderId: string; amount: number; currency: "INR"; simulated: true } {
+  return { orderId: `order_${uid("sim").slice(4)}`, amount, currency: "INR", simulated: true };
+}
+
+export function simulatePayment(input: {
+  formId: string; amount: number; method: string;
+  outcome: "paid" | "failed" | "cancelled"; responseId?: string;
+}): Payment {
+  const order = simulateOrder(input.amount);
+  return {
+    id: uid("pay"), formId: input.formId, responseId: input.responseId,
+    amount: input.amount, method: input.method, status: input.outcome,
+    orderId: order.orderId, paymentId: `pay_${uid("sim").slice(4)}`,
+    createdAt: new Date().toISOString(), simulated: true,
+  };
+}
+
+export function simulateRefund(payment: Payment): Payment {
+  return { ...payment, status: "refunded" };
+}
+
+export const formatINR = (n: number) => `₹${n.toLocaleString("en-IN")}`;

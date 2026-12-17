@@ -1,0 +1,15 @@
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "FormBanao AI — Form banao, bas bolke",
+  description: "India-first AI form builder for coaching institutes and event organisers. Describe a form in English or Hinglish; AI builds it.",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>{children}</body>
+    </html>
+  );
+}
