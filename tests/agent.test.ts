@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { applyChatEdit, generateFormFromPrompt, safetyCheck, validateAnswers, validateFormSchema } from "@/lib/agent";
+import { applyChatEdit, generateFormFromPrompt, normalizeHindiNumbers, safetyCheck, validateAnswers, validateFormSchema } from "@/lib/agent";
+import { resolvePaymentAmount } from "@/lib/payments";
+import { formSurfaceVars } from "@/lib/themes";
 
 describe("prompt parser", () => {
   it("builds a coaching admission form from Hinglish with payment", () => {
@@ -165,5 +167,50 @@ describe("answer validation", () => {
     const answers: Record<string, string> = {};
     form.fields.forEach((f) => { answers[f.id] = f.type === "email" ? "a@b.com" : f.type === "phone" ? "+91 98765 43210" : f.type === "consent" ? "Yes" : "Test"; });
     expect(validateAnswers(form, answers)).toEqual({});
+  });
+});
+
+describe("Hindi spoken numbers, tiered pricing, create-in-chat & theme engine", () => {
+  const farewellPrompt = "शोबित यूनिवर्सिटी में हमारे कॉलेज का फेयरवेल है, तो उसके लिए बच्चों के रजिस्ट्रेशन के लिए एक फॉर्म बनाना है और उसमें जो है हम सबसे 400 विद विदाउट हुडी और साढ़े 700 विद हुडी पेमेंट लेना है।";
+
+  it("normalizes spoken Hindi fractions and Devanagari digits", () => {
+    expect(normalizeHindiNumbers("साढ़े 700")).toBe("750");
+    expect(normalizeHindiNumbers("साढ़े सात सौ")).toBe("750");
+    expect(normalizeHindiNumbers("ढाई सौ aur डेढ़ हजार")).toBe("250 aur 1500");
+    expect(normalizeHindiNumbers("सवा 500 aur पौने 400")).toBe("525 aur 375");
+  });
+
+  it("builds Shobhit University farewell form with tiered hoodie pricing & conditional size", () => {
+    const { form } = generateFormFromPrompt(farewellPrompt);
+    expect(form.title).toContain("Shobhit University");
+    expect(form.title).toContain("Farewell");
+    const pkg = form.fields.find((f) => f.optionPrices);
+    expect(pkg?.options).toEqual(["Without Hoodie (₹400)", "With Hoodie (₹750)"]);
+    expect(pkg?.optionPrices).toEqual({ "Without Hoodie (₹400)": 400, "With Hoodie (₹750)": 750 });
+    const size = form.fields.find((f) => f.label === "Hoodie size");
+    expect(size?.condition).toEqual({ fieldId: pkg!.id, equals: "With Hoodie (₹750)" });
+    const pay = form.fields.find((f) => f.type === "payment");
+    expect(pay?.priceFieldId).toBe(pkg!.id);
+    expect(resolvePaymentAmount(form, { [pkg!.id]: "Without Hoodie (₹400)" })).toBe(400);
+    expect(resolvePaymentAmount(form, { [pkg!.id]: "With Hoodie (₹750)" })).toBe(750);
+    expect(validateFormSchema(form)).toEqual([]);
+  });
+
+  it("handles create-from-chat, capacity limits, and theme engine templates", () => {
+    const base = generateFormFromPrompt("admission form with student name, class, parent mobile").form;
+    const created = applyChatEdit(base, farewellPrompt);
+    expect(created.changed).toBe(true);
+    expect(created.created).toBe(true);
+    expect(created.form.title).toContain("Shobhit University");
+    expect(created.steps?.length).toBeGreaterThan(0);
+
+    const capped = applyChatEdit(created.form, "limit to 120 seats");
+    expect(capped.form.limit).toBe(120);
+
+    const dark = applyChatEdit(capped.form, "apply Midnight Dark theme");
+    expect(dark.form.style?.template).toBe("midnight");
+    expect(dark.form.style?.surface).toBe("dark");
+    const vars = formSurfaceVars(dark.form) as Record<string, string>;
+    expect(vars["--ft-bg"]).toBe("#15171e");
   });
 });

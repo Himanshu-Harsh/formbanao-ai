@@ -61,7 +61,24 @@ export default function FieldInspector({ form, field, seats, replaceForm, select
         <textarea rows={2} className="input" value={(field.options ?? []).join(",")}
           onChange={e => change({ options: e.target.value.split(",").map(s => s.trimStart()) })}
           onBlur={() => change({ options: [...new Set(field.options?.map(o => o.trim()).filter(Boolean))] })}/></label>}
-      {field.type === "payment" && <label>Amount (₹)<input type="number" min={1} className="input" value={field.amount ?? ""} onChange={e => change({ amount: e.target.value === "" ? undefined : Number(e.target.value) })}/></label>}
+      {field.type === "payment" && <>
+        <label>Base / minimum amount (₹)<input type="number" min={1} className="input" value={field.amount ?? ""} onChange={e => change({ amount: e.target.value === "" ? undefined : Number(e.target.value) })}/></label>
+        <label>Tiered price field<select className="input" value={field.priceFieldId ?? ""} onChange={e => change({ priceFieldId: e.target.value || undefined })}>
+          <option value="">Fixed amount</option>
+          {fields.filter(f => f.optionPrices && Object.keys(f.optionPrices).length).map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+        </select></label>
+      </>}
+      {field.optionPrices && Object.keys(field.optionPrices).length > 0 && (
+        <div className="rounded-xl bg-lavender p-3 text-xs space-y-1">
+          <strong className="block">Tiered prices linked</strong>
+          {Object.entries(field.optionPrices).map(([opt, price]) => (
+            <div key={opt} className="flex justify-between gap-2">
+              <span className="truncate">{opt}</span>
+              <span className="font-semibold">₹{price}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {["text", "longtext", "email", "phone", "number"].includes(field.type) && <label>Placeholder<input className="input" placeholder="Optional" value={field.placeholder ?? ""} onChange={e => change({ placeholder: e.target.value })}/></label>}
       <label>Help text<input className="input" placeholder="Optional" value={field.help ?? ""} onChange={e => change({ help: e.target.value })}/></label>
       <div className="border-y border-border py-3">

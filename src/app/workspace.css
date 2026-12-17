@@ -67,10 +67,70 @@
 .swatches [aria-pressed=true] span { outline: 1px solid var(--ink); outline-offset: 2px; }
 .swatches svg { width: 15px; stroke-width: 3; }
 .paper { @apply border border-border shadow-soft bg-white rounded-2xl; border-top-width: 6px; padding: clamp(20px, 2.4vw, 36px); font-weight: 400; }
-.paper > textarea { display: block; width: 100%; field-sizing: content; resize: vertical; color: var(--muted); font-size: 15px; margin-bottom: 24px; }
-.paper > .title { font-size: clamp(22px, 2vw, 30px); font-weight: 750; line-height: 1.2; letter-spacing: -.035em; margin-bottom: 8px; color: var(--ink); }
-.paper > textarea:not(:hover,:focus) { resize: none; }
-.paper > textarea:hover { box-shadow: 0 1px var(--field); }
+.paper .ft-title, .paper .ft-desc { display: block; width: 100%; field-sizing: content; resize: vertical; background: transparent; }
+.paper .ft-desc { color: var(--ft-muted, var(--muted)); font-size: 15px; margin-bottom: 24px; }
+.paper .ft-title { font-size: clamp(22px, 2vw, 30px); font-weight: 750; line-height: 1.2; letter-spacing: -.035em; margin-bottom: 8px; color: var(--ft-ink, var(--ink)); }
+.paper .ft-title:not(:hover,:focus), .paper .ft-desc:not(:hover,:focus) { resize: none; }
+.paper .ft-desc:hover, .paper .ft-title:hover { box-shadow: 0 1px var(--ft-border, var(--field)); }
+.form-themed {
+  background: var(--ft-bg, var(--paper));
+  color: var(--ft-ink, var(--ink));
+  font-family: var(--ft-font, var(--face));
+  border-radius: var(--ft-card-radius, 16px);
+  border-color: color-mix(in srgb, var(--ft-border, var(--line)) 35%, transparent);
+}
+.form-themed .ft-label, .form-themed h2 { color: var(--ft-ink, var(--ink)); font-family: var(--ft-font, var(--face)); }
+.form-themed .ft-muted { color: var(--ft-muted, var(--muted)); }
+.form-themed .ft-input {
+  background: var(--ft-input-bg, var(--paper));
+  color: var(--ft-ink, var(--ink));
+  border-color: var(--ft-border, var(--field));
+  border-radius: var(--ft-control-radius, 12px);
+}
+.form-themed .ft-choice { border-radius: var(--ft-control-radius, 12px); }
+.form-themed .ft-choice-idle {
+  background: var(--ft-input-bg, var(--paper));
+  color: var(--ft-ink, var(--ink));
+  border-color: var(--ft-border, var(--line));
+}
+.form-themed .ft-soft-box {
+  background: var(--ft-soft, var(--shade));
+  color: var(--ft-ink, var(--ink));
+  border-color: color-mix(in srgb, var(--ft-border, var(--line)) 50%, transparent);
+  border-radius: var(--ft-control-radius, 12px);
+}
+.form-themed .ft-badge {
+  background: var(--ft-input-bg, var(--paper));
+  color: var(--ft-ink, var(--ink));
+}
+.form-themed .ft-banner {
+  background: color-mix(in srgb, var(--ft-accent, var(--accent)) 12%, var(--ft-bg, var(--paper)));
+  border-bottom: 1px solid color-mix(in srgb, var(--ft-accent, var(--accent)) 22%, transparent);
+}
+.form-themed .ft-header-badge {
+  background: color-mix(in srgb, var(--ft-accent, var(--accent)) 16%, var(--ft-bg, var(--paper)));
+  color: var(--ft-ink, var(--ink));
+  font-size: 12px; font-weight: 650; padding: 4px 12px; border-radius: 999px;
+}
+.form-themed .ft-add {
+  background: var(--ft-input-bg, var(--paper));
+  color: var(--ft-ink, var(--ink));
+  border-color: color-mix(in srgb, var(--ft-border, var(--line)) 55%, transparent);
+  border-radius: var(--ft-control-radius, 12px);
+}
+.form-themed .ft-submit { border-radius: var(--ft-control-radius, 12px); }
+.ai-editing-field {
+  position: relative;
+  border-radius: 12px;
+  box-shadow: 0 0 0 2px var(--accent), 0 4px 16px var(--shadow);
+  padding: 8px;
+  margin: -8px;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .ai-editing-field { animation: ai-pulse .65s ease-in-out infinite alternate; }
+  .ai-live-pill { animation: ai-pulse .9s ease-in-out infinite alternate; }
+  @keyframes ai-pulse { from { opacity: .88; transform: translateY(0); } to { opacity: 1; transform: translateY(-1px); } }
+}
 .paper .selected-field { position: relative; }
 .paper .selected-field::before { content: ""; position: absolute; inset: -3px auto -3px -13px; background: var(--accent); width: 3px; border-radius: 3px; }
 .paper [id^="preview-"] { scroll-margin-block: 18px; }

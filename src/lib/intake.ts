@@ -1,6 +1,6 @@
 import { AppState, FormDef, FormResponse, LinkedSheet, SyncJob, uid } from "./types";
 import { visibleFields } from "./agent";
-import { simulatePayment } from "./payments";
+import { resolvePaymentAmount, simulatePayment } from "./payments";
 import { makeSyncJob } from "./sheets";
 import { loadState, saveState } from "./store";
 
@@ -35,7 +35,8 @@ export function recordEntry(state: AppState, form: FormDef, answers: Record<stri
   const fee = visible.find(f => f.type === "payment");
   const accepted = !fee || outcome?.outcome === "paid";
   const id = uid("resp");
-  const payment = fee && outcome ? simulatePayment({ ...outcome, formId: form.id, amount: fee.amount ?? 0, responseId: accepted ? id : undefined }) : undefined;
+  const amount = fee ? resolvePaymentAmount(form, answers) : 0;
+  const payment = fee && outcome ? simulatePayment({ ...outcome, formId: form.id, amount, responseId: accepted ? id : undefined }) : undefined;
   const response: FormResponse = {
     id, formId: form.id, submittedAt: new Date().toISOString(), status: "New", notes: "",
     answers: Object.fromEntries(visible.filter(f => f.type !== "payment").map(f => [f.id, answers[f.id] ?? ""])),

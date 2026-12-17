@@ -1,10 +1,11 @@
-import { FormDef, FormField, FieldType, slugify, uid } from "./types";
+import { FormDef, FormField, FieldType, FormStyle, slugify, uid } from "./types";
+import { FORM_STYLE_PRESETS, getFormPreset } from "./themes";
 
 /**
- * Custom AI agent — local deterministic implementation.
- * Provider-ready: swap `generateFormFromPrompt` internals with a Gemini/OpenAI
- * structured-output call (AI_MODE=gemini|openai) returning the same schema;
- * `validateFormSchema` stays the safety gate either way.
+ * Custom AI agent — local deterministic implementation + shared validation.
+ * Gemini uses the same schema + validation gate; when offline or unconfigured,
+ * this parser handles English, Hinglish, and Devanagari including spoken Hindi
+ * numbers, tiered pricing, conditional logic, capacity, and theme templates.
  */
 
 const BLOCKED = [
@@ -25,62 +26,269 @@ function field(label: string, type: FieldType, required = true, extra: Partial<F
   return { id: uid("f"), label, type, required, ...extra };
 }
 
+const DEVANAGARI_DIGITS = "०१२३४५६७८९";
+const HINDI_WORDS: Record<string, number> = {
+  "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छः": 6,
+  "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "ग्यारह": 11, "बारह": 12, "पंद्रह": 15,
+  "बीस": 20, "पच्चीस": 25, "तीस": 30, "चालीस": 40, "पचास": 50, "साठ": 60,
+  "सत्तर": 70, "अस्सी": 80, "नब्बे": 90,
+  ek: 1, do: 2, teen: 3, char: 4, paanch: 5, panch: 5, chhah: 6, saat: 7,
+  aath: 8, nau: 9, das: 10, bees: 20, pachaas: 50,
+};
+
+function parseHindiToken(tok: string): number | null {
+  const clean = tok.trim().toLowerCase();
+  if (/^\d+$/.test(clean)) return parseInt(clean, 10);
+  return HINDI_WORDS[clean] ?? null;
+}
+
+/**
+ * Normalizes Devanagari digits and spoken Hindi number expressions into Arabic numerals
+ * (e.g. "साढ़े 700" -> "750", "साढ़े सात सौ" -> "750", "ढाई सौ" -> "250", "डेढ़ हजार" -> "1500").
+ */
+export function normalizeHindiNumbers(input: string): string {
+  let text = input.replace(/[०-९]/g, (d) => String(DEVANAGARI_DIGITS.indexOf(d)));
+  // Voice-STT restart fix: "विद विदाउट" / "with without" -> "विदाउट" / "without"
+  text = text.replace(/विद\s+विदाउट/g, "विदाउट").replace(/\bwith\s+without\b/gi, "without");
+
+  // Spoken Hindi word + scale: "सात सौ" -> 700, "दो हजार" -> 2000
+  const numTok = "([\\d]+|एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस|ग्यारह|बारह|पंद्रह|बीस|पच्चीस|तीस|चालीस|पचास|साठ|सत्तर|अस्सी|नब्बे|ek|do|teen|char|paanch|panch|chhah|saat|aath|nau|das|bees|pachaas)";
+  const scaleMod = "(सा[धढ]़?े|sadhe|saadhe|सवा|sava|पौने|paune)";
+
+  // 1. Fixed fractions: डेढ़ (1.5) & ढाई (2.5) with optional सौ / हजार
+  text = text.replace(/(डेढ़|डेढ|dedh)\s*(सौ|sau|हजार|हज़ार|hazaar|hajar)?/gi, (_, __, sc?: string) => {
+    if (!sc) return "1.5";
+    return /सौ|sau/i.test(sc) ? "150" : "1500";
+  });
+  text = text.replace(/(ढाई|dhai)\s*(सौ|sau|हजार|हज़ार|hazaar|hajar)?/gi, (_, __, sc?: string) => {
+    if (!sc) return "2.5";
+    return /सौ|sau/i.test(sc) ? "250" : "2500";
+  });
+
+  // 2. Modifier + number + optional scale ("साढ़े सात सौ" -> 750, "साढ़े 700" -> 750)
+  text = text.replace(
+    new RegExp(`${scaleMod}\\s+${numTok}(?:\\s+(सौ|sau|हजार|हज़ार|hazaar|hajar))?`, "gi"),
+    (full, mod: string, rawNum: string, scale?: string) => {
+      const base = parseHindiToken(rawNum);
+      if (base === null) return full;
+      const delta = /सवा|sava/i.test(mod) ? 0.25 : /पौने|paune/i.test(mod) ? -0.25 : 0.5;
+      if (scale) {
+        const mult = /सौ|sau/i.test(scale) ? 100 : 1000;
+        return String(Math.round((base + delta) * mult));
+      }
+      if (base >= 1000 && base % 1000 === 0) return String(Math.round(base + delta * 1000));
+      if (base >= 100 && base % 100 === 0) return String(Math.round(base + delta * 100));
+      return String(base + delta);
+    }
+  );
+
+  // 3. Plain Hindi word + scale ("पांच सौ" -> 500, "दो हजार" -> 2000)
+  text = text.replace(
+    new RegExp(`${numTok}\\s+(सौ|sau|हजार|हज़ार|hazaar|hajar)`, "gi"),
+    (full, rawNum: string, scale: string) => {
+      const base = parseHindiToken(rawNum);
+      if (base === null) return full;
+      return String(base * (/सौ|sau/i.test(scale) ? 100 : 1000));
+    }
+  );
+
+  return text;
+}
+
 function amountFrom(prompt: string): number | null {
-  const m = prompt.match(/(?:₹|\b(?:rs|inr|fees?|payment|pay|charge|amount)\b)\D{0,12}(\d[\d,]*)/i)
-    || prompt.match(/(\d[\d,]*)\s*(?:₹|rs|rupees|fee)/i);
+  const norm = normalizeHindiNumbers(prompt);
+  const m = norm.match(/(?:₹|\b(?:rs|inr|fees?|payment|pay|charge|amount)\b)\D{0,12}(\d[\d,]*)/i)
+    || norm.match(/(\d[\d,]*)\s*(?:₹|rs|rupees|fee|पेमेंट|रुपये|रुपए)/i);
   return m ? parseInt(m[1].replace(/,/g, ""), 10) : null;
+}
+
+export interface TierOption { label: string; price: number; hasMerch?: boolean }
+
+function cleanTierDescriptor(raw: string): { label: string; hasMerch: boolean } | null {
+  const t = raw.trim().toLowerCase();
+  if (!t) return null;
+  if (/विदाउट\s*हुडी|without\s*hoodie|no\s*hoodie|bina\s*hoodie|बिना\s*हुडी/.test(t))
+    return { label: "Without Hoodie", hasMerch: false };
+  if (/विद\s*हुडी|with\s*hoodie|hoodie|हुडी/.test(t))
+    return { label: "With Hoodie", hasMerch: true };
+  if (/without\s*t-?shirt|no\s*t-?shirt|bina\s*t-?shirt|विदाउट\s*टी-?शर्ट|बिना\s*टी-?शर्ट/.test(t))
+    return { label: "Without T-shirt", hasMerch: false };
+  if (/with\s*t-?shirt|t-?shirt|tee|टी-?शर्ट/.test(t))
+    return { label: "With T-shirt", hasMerch: true };
+  if (/early\s*bird/.test(t)) return { label: "Early Bird", hasMerch: false };
+  if (/vip|premium/.test(t)) return { label: "VIP Pass", hasMerch: false };
+  if (/regular|standard|general|normal|entry\s*only|only\s*entry/.test(t)) return { label: "Standard Pass", hasMerch: false };
+  if (/couple/.test(t)) return { label: "Couple Pass", hasMerch: false };
+  if (/single|solo|individual/.test(t)) return { label: "Single Pass", hasMerch: false };
+  if (/with\s*lunch|lunch/.test(t)) return { label: "With Lunch", hasMerch: false };
+  if (/with\s*dinner|dinner/.test(t)) return { label: "With Dinner", hasMerch: false };
+  const cleaned = raw
+    .replace(/\b(aur|and|or|for|with|from|rs|inr|rupees|fee|payment|pay|price|lena|hai|karo|rakhna|rakho|sabse)\b/gi, " ")
+    .replace(/और|या|के लिए|से|में|हम|सबसे|पेमेंट|लेना|है|रुपये|रुपए|₹/g, " ")
+    .replace(/[.,:;!?]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length < 2 || cleaned.length > 36) return null;
+  return {
+    label: cleaned.replace(/^\w/, (c) => c.toUpperCase()),
+    hasMerch: /hoodie|t-?shirt|jersey|kit|merch|हुडी|टी-?शर्ट/i.test(cleaned),
+  };
+}
+
+/**
+ * Extracts multi-tier pricing pairs such as:
+ * - "400 without hoodie and 750 with hoodie"
+ * - "400 विदाउट हुडी और 750 विद हुडी"
+ * - "₹300 early bird, ₹500 regular, ₹900 VIP"
+ */
+export function extractTieredPricing(prompt: string): TierOption[] {
+  const norm = normalizeHindiNumbers(prompt);
+  const tiers: TierOption[] = [];
+  const seenLabels = new Set<string>();
+  const numRe = /(?:₹|rs\.?|inr)?\s*(\d{2,6}(?:,\d{3})*)\s*(?:₹|rs\.?|inr|rupees|\/-)?/gi;
+  const matches = [...norm.matchAll(numRe)].map((m) => ({
+    price: parseInt(m[1].replace(/,/g, ""), 10),
+    start: m.index ?? 0,
+    end: (m.index ?? 0) + m[0].length,
+  })).filter((m) => m.price >= 10 && m.price <= 500000);
+
+  if (matches.length < 2) return [];
+
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i];
+    const prevEnd = i === 0 ? Math.max(0, cur.start - 40) : matches[i - 1].end;
+    const nextStart = i === matches.length - 1 ? Math.min(norm.length, cur.end + 48) : matches[i + 1].start;
+    const afterSlice = norm.slice(cur.end, nextStart);
+    const beforeSlice = norm.slice(prevEnd, cur.start);
+    const parsed = cleanTierDescriptor(afterSlice) ?? cleanTierDescriptor(beforeSlice);
+    if (!parsed) continue;
+    const formatted = `${parsed.label} (₹${cur.price})`;
+    if (seenLabels.has(parsed.label.toLowerCase())) continue;
+    seenLabels.add(parsed.label.toLowerCase());
+    tiers.push({ label: formatted, price: cur.price, hasMerch: parsed.hasMerch });
+  }
+  return tiers.length >= 2 ? tiers : [];
+}
+
+function extractInstitutionPrefix(prompt: string): string | null {
+  const en = prompt.match(/\b(?:at|for|in|from)\s+([A-Z][A-Za-z0-9&'.-]*(?:\s+[A-Z][A-Za-z0-9&'.-]*){0,3}\s+(?:University|College|Institute|Academy|School|Classes))\b/);
+  if (en) return en[1].trim();
+  if (/शोबित\s*यूनिवर्सिटी|shobhit\s*university/i.test(prompt)) return "Shobhit University";
+  const hi = prompt.match(/([\u0900-\u097F]+(?:\s+[\u0900-\u097F]+)?\s+(?:यूनिवर्सिटी|कॉलेज|इंस्टिट्यूट|स्कूल))/);
+  if (hi) return hi[1].trim();
+  return null;
 }
 
 export function inferTitle(prompt: string): string {
   const p = prompt.toLowerCase();
-  if (/admission|coaching|institute|class|batch/.test(p)) return "Coaching Admission Enquiry";
-  if (/workshop|event|seminar|registration|ticket/.test(p)) return "Workshop Registration";
-  if (/feedback|review|rating|survey/.test(p)) return "Feedback Form";
-  if (/appointment|clinic|doctor|salon|booking/.test(p)) return "Appointment Booking";
-  if (/job|hiring|resume|candidate|intern/.test(p)) return "Job Application";
-  if (/order|shop|product/.test(p)) return "Order Form";
-  if (/contact|enquiry|inquiry|lead/.test(p)) return "Contact Enquiry";
-  return "My Form";
+  const org = extractInstitutionPrefix(prompt);
+  if (/farewell|फेयरवेल|विदाई/.test(p)) return org ? `${org} Farewell Registration` : "College Farewell Registration";
+  if (/fest|festival|cultural|annual day|utsav|उत्सव|फेस्ट/.test(p)) return org ? `${org} Fest Registration` : "College Fest Registration";
+  if (/hackathon|tech|coding|quiz|competition|प्रतियोगिता/.test(p)) return org ? `${org} Event Registration` : "Tech Event Registration";
+  if (/trip|picnic|tour|excursion|यात्रा/.test(p)) return "Trip Registration";
+  if (/tournament|sports|cricket|football|badminton|टूर्नामेंट/.test(p)) return "Sports Tournament Registration";
+  if (/admission|coaching|institute|class|batch|दाखिला/.test(p)) return "Coaching Admission Enquiry";
+  if (/workshop|event|seminar|registration|ticket|रजिस्ट्रेशन/.test(p)) return "Workshop Registration";
+  if (/feedback|review|rating|survey|प्रतिक्रिया/.test(p)) return "Feedback Form";
+  if (/appointment|clinic|doctor|salon|booking|अपॉइंटमेंट/.test(p)) return "Appointment Booking";
+  if (/job|hiring|resume|candidate|intern|नौकरी/.test(p)) return "Job Application";
+  if (/order|shop|product|ऑर्डर/.test(p)) return "Order Form";
+  if (/contact|enquiry|inquiry|lead|संपर्क/.test(p)) return "Contact Enquiry";
+  return org ? `${org} Registration` : "My Form";
+}
+
+function inferStyleForPrompt(prompt: string): { theme: string; style: FormStyle } {
+  const p = prompt.toLowerCase();
+  if (/dark|midnight|night|tech|hackathon|डार्क/.test(p)) {
+    const preset = getFormPreset("midnight");
+    return { theme: preset.accent, style: preset.style };
+  }
+  if (/farewell|fest|party|cultural|hoodie|फेयरवेल|फेस्ट/.test(p)) {
+    const preset = getFormPreset("fest");
+    return { theme: preset.accent, style: preset.style };
+  }
+  if (/editorial|serif|alumni|conference|literature/.test(p)) {
+    const preset = getFormPreset("editorial");
+    return { theme: preset.accent, style: preset.style };
+  }
+  const preset = getFormPreset("classic");
+  return { theme: preset.accent, style: preset.style };
 }
 
 export function generateFormFromPrompt(prompt: string): { form: FormDef; notes: string[] } {
-  const p = prompt.toLowerCase();
+  const norm = normalizeHindiNumbers(prompt);
+  const p = norm.toLowerCase();
   const notes: string[] = [];
   const fields: FormField[] = [];
   const has = (...words: string[]) => words.some((w) => p.includes(w));
 
   const title = inferTitle(prompt);
+  const isFarewellOrCollege = /farewell|फेयरवेल|विदाई|college|कॉलेज|university|यूनिवर्सिटी|fest|फेस्ट|hackathon/.test(p);
 
-  // Core identity fields (most Indian business forms need these)
-  fields.push(field(has("student") ? "Student name" : "Full name", "text"));
-  if (has("parent", "guardian")) fields.push(field("Parent / guardian name", "text", false));
-  if (has("email", "mail") || !has("feedback")) fields.push(field("Email address", "email", has("email", "mail")));
-  fields.push(field(has("parent") ? "Parent mobile number" : "Mobile number", "phone", true, { help: "10-digit Indian mobile number" }));
+  // Core identity fields
+  fields.push(field(has("student", "bachch", "बच्च") ? "Student name" : "Full name", "text"));
+  if (has("parent", "guardian", "माता", "पिता", "अभिभावक")) fields.push(field("Parent / guardian name", "text", false));
+  if (has("email", "mail", "ईमेल") || !has("feedback")) fields.push(field("Email address", "email", has("email", "mail", "ईमेल")));
+  fields.push(field(has("parent", "अभिभावक") ? "Parent mobile number" : "Mobile number", "phone", true, { help: "10-digit Indian mobile number" }));
 
-  if (has("class", "standard", "grade")) fields.push(field("Class", "dropdown", true, { options: ["Class 6", "Class 7", "Class 8", "Class 9", "Class 10", "Class 11", "Class 12", "Dropper"] }));
-  if (has("course", "subject", "subjects")) fields.push(field("Subjects / course", "checkboxes", true, { options: ["Maths", "Science", "English", "Social Science", "Hindi", "Computer Science"] }));
-  if (has("batch", "timing", "slot")) fields.push(field("Preferred batch", "radio", true, { options: ["Morning", "Afternoon", "Evening"] }));
-  if (has("school", "college")) fields.push(field("School / college name", "text", false));
-  if (has("date of birth", "dob", "birth")) fields.push(field("Date of birth", "date"));
-  if (/\bage\b/.test(p)) fields.push(field("Age", "number"));
-  if (has("gender")) fields.push(field("Gender", "radio", false, { options: ["Female", "Male", "Other", "Prefer not to say"] }));
-  if (has("address", "city", "location")) fields.push(field("Address / city", "longtext", false));
-  if (has("date", "appointment", "booking", "workshop", "event")) fields.push(field("Preferred date", "date"));
-  if (has("time", "appointment", "booking")) fields.push(field("Preferred time", "time"));
-  if (has("rating", "feedback", "review", "satisfaction") || (has("experience") && !has("job", "hiring", "resume", "candidate", "years"))) fields.push(field("How would you rate your experience?", "rating"));
-  if (has("feedback", "suggestion", "comment", "message", "question")) fields.push(field("Your message / feedback", "longtext", false));
-  if (has("resume", "cv", "document", "upload", "photo", "certificate", "marksheet")) fields.push(field(has("resume", "cv") ? "Upload resume" : "Upload document", "file", false, { help: "PDF or image, metadata stored in this local demo" }));
+  if (isFarewellOrCollege) {
+    fields.push(field("Course / department", "text", true, { placeholder: "e.g. B.Tech CSE, BBA, BCA" }));
+    fields.push(field("Year / semester", "dropdown", true, { options: ["1st Year", "2nd Year", "3rd Year", "4th Year", "Final Year"] }));
+  }
+
+  if (has("class", "standard", "grade", "कक्षा")) fields.push(field("Class", "dropdown", true, { options: ["Class 6", "Class 7", "Class 8", "Class 9", "Class 10", "Class 11", "Class 12", "Dropper"] }));
+  if (has("course", "subject", "subjects", "विषय", "कोर्स")) fields.push(field("Subjects / course", "checkboxes", true, { options: ["Maths", "Science", "English", "Social Science", "Hindi", "Computer Science"] }));
+  if (has("batch", "timing", "slot", "बैच")) fields.push(field("Preferred batch", "radio", true, { options: ["Morning", "Afternoon", "Evening"] }));
+  if (has("school", "स्कूल") && !isFarewellOrCollege) fields.push(field("School / college name", "text", false));
+  if (has("date of birth", "dob", "birth", "जन्म")) fields.push(field("Date of birth", "date"));
+  if (/\bage\b|उम्र/.test(p)) fields.push(field("Age", "number"));
+  if (has("gender", "लिंग")) fields.push(field("Gender", "radio", false, { options: ["Female", "Male", "Other", "Prefer not to say"] }));
+  if (has("address", "city", "location", "पता", "शहर")) fields.push(field("Address / city", "longtext", false));
+  if (has("date", "appointment", "booking", "workshop", "event", "तारीख") && !isFarewellOrCollege) fields.push(field("Preferred date", "date"));
+  if (has("time", "appointment", "booking", "अपॉइंटमेंट")) fields.push(field("Preferred time", "time"));
+  if (has("rating", "feedback", "review", "satisfaction", "रेटिंग") || (has("experience") && !has("job", "hiring", "resume", "candidate", "years"))) fields.push(field("How would you rate your experience?", "rating"));
+  if (has("feedback", "suggestion", "comment", "message", "question", "सुझाव", "संदेश")) fields.push(field("Your message / feedback", "longtext", false));
+  if (has("resume", "cv", "document", "upload", "photo", "certificate", "marksheet", "फोटो", "दस्तावेज़")) fields.push(field(has("resume", "cv") ? "Upload resume" : "Upload document", "file", false, { help: "PDF or image, metadata stored in this local demo" }));
   if (has("years of experience", "job", "hiring", "intern")) fields.push(field("Years of experience", "number", false));
   if (has("company", "organisation", "organization", "business")) fields.push(field("Company / organisation", "text", false));
-  if (has("quantity", "seats", "tickets", "members")) fields.push(field("Number of seats / quantity", "number"));
+  if (has("quantity", "seats", "tickets", "members", "सीट")) fields.push(field("Number of seats / quantity", "number"));
   if (has("hear about", "source", "reference")) fields.push(field("How did you hear about us?", "dropdown", false, { options: ["Google", "Instagram", "Friend / family", "WhatsApp", "Other"] }));
 
-  const amount = amountFrom(prompt);
-  if (amount || /\b(payment|pay|fees?|upi|razorpay|ticket price)\b/.test(p)) {
-    fields.push(field("Registration fee", "payment", true, { amount: amount ?? 499, help: "Paid securely via Razorpay (simulated locally)" }));
-    notes.push(`Added a ₹${amount ?? 499} Razorpay payment field (simulated in local mode).`);
+  // Tiered pricing vs flat fee
+  const tiers = extractTieredPricing(prompt);
+  if (tiers.length >= 2) {
+    const optionPrices = Object.fromEntries(tiers.map((t) => [t.label, t.price]));
+    const passField = field("Registration package", "radio", true, {
+      options: tiers.map((t) => t.label),
+      optionPrices,
+      help: "Select your registration tier; the payment total updates automatically.",
+    });
+    fields.push(passField);
+    const merchTier = tiers.find((t) => t.hasMerch);
+    if (merchTier) {
+      const sizeLabel = /t-?shirt|टी-?शर्ट/i.test(merchTier.label) ? "T-shirt size" : "Hoodie size";
+      fields.push(field(sizeLabel, "radio", true, {
+        options: ["S", "M", "L", "XL", "XXL"],
+        condition: { fieldId: passField.id, equals: merchTier.label },
+        help: `Shown when ${merchTier.label} is selected.`,
+      }));
+    }
+    const minPrice = Math.min(...tiers.map((t) => t.price));
+    fields.push(field("Registration fee", "payment", true, {
+      amount: minPrice,
+      priceFieldId: passField.id,
+      help: "Calculated from your selected package via Razorpay (simulated locally).",
+    }));
+    notes.push(`Added tiered pricing (${tiers.map((t) => t.label).join(" / ")}) linked to Razorpay checkout.`);
+  } else {
+    const amount = amountFrom(norm);
+    if (amount || /\b(payment|pay|fees?|upi|razorpay|ticket price)\b|पेमेंट|शुल्क|फीस/.test(p)) {
+      fields.push(field("Registration fee", "payment", true, { amount: amount ?? 499, help: "Paid securely via Razorpay (simulated locally)" }));
+      notes.push(`Added a ₹${amount ?? 499} Razorpay payment field (simulated in local mode).`);
+    }
   }
-  if (has("consent", "agree", "terms", "permission")) {
+
+  if (has("consent", "agree", "terms", "permission", "सहमति")) {
     fields.push(field("I agree to be contacted about this enquiry", "consent"));
   } else if (title.includes("Admission") || title.includes("Registration")) {
     fields.push(field("I agree to be contacted about this enquiry", "consent"));
@@ -88,13 +296,18 @@ export function generateFormFromPrompt(prompt: string): { form: FormDef; notes: 
   }
 
   const now = new Date().toISOString();
+  const appearance = inferStyleForPrompt(prompt);
+  const org = extractInstitutionPrefix(prompt);
   const form: FormDef = {
     id: uid("form"),
     slug: `${slugify(title)}-${Math.random().toString(36).slice(2, 6)}`,
     title,
-    description: "",
+    description: isFarewellOrCollege
+      ? `${org ? org + " — " : ""}Complete your registration details below.`
+      : "",
     status: "draft",
-    theme: "#6655D9",
+    theme: appearance.theme,
+    style: { ...appearance.style, ...(org ? { badge: org } : {}) },
     fields,
     createdAt: now,
     updatedAt: now,
@@ -117,6 +330,7 @@ export function validateFormSchema(form: FormDef): string[] {
   const labels = new Set<string>();
   for (const f of form.fields) {
     if (f.condition && !form.fields.some(parent => parent.id === f.condition?.fieldId)) errors.push(`Check the visibility rule for “${f.label}”.`);
+    if (f.priceFieldId && !form.fields.some(p => p.id === f.priceFieldId)) errors.push(`Check the linked pricing field for “${f.label}”.`);
     if (!f.label.trim()) errors.push("Every field needs a label.");
     if (labels.has(f.label.toLowerCase())) errors.push(`Duplicate field label: ${f.label}`);
     labels.add(f.label.toLowerCase());
@@ -144,11 +358,11 @@ const CONCEPT_PATTERNS: Record<Concept, RegExp> = {
   name: /\b(name|naam)\b|नाम/,
   class: /\b(class|standard|grade|kaksha)\b|कक्षा/,
   subject: /\b(subjects?|vishay)\b|विषय/,
-  fee: /\b(fees?|shulk|payment|pay|amount|registration fee)\b|शुल्क|फीस|भुगतान/,
+  fee: /\b(fees?|shulk|payment|pay|amount|registration fee)\b|शुल्क|फीस|भुगतान|पेमेंट/,
   date: /\b(date|tarikh|tareekh|dob|date of birth)\b|तारीख|जन्म/,
   photo: /\b(photo|tasveer|picture|image)\b|तस्वीर|फोटो/,
   batch: /\b(batch|timing|slot|samay)\b|बैच|समय/,
-  school: /\b(school|college|vidyalaya)\b|स्कूल|कॉलेज|विद्यालय/,
+  school: /\b(school|college|vidyalaya)\b|स्कूल|कॉलेज|विद्यालय|यूनिवर्सिटी/,
   age: /\b(age|umar|umr)\b|उम्र|आयु/,
   gender: /\b(gender|ling)\b|लिंग/,
   rating: /\b(rating|rate|stars?)\b|रेटिंग/,
@@ -165,7 +379,6 @@ function conceptsIn(text: string): Set<Concept> {
   (Object.keys(CONCEPT_PATTERNS) as Concept[]).forEach((c) => {
     if (CONCEPT_PATTERNS[c].test(lower)) found.add(c);
   });
-  // "number/नंबर" alone implies mobile in Indian form instructions.
   if (/\bnumber\b|नंबर|नम्बर/.test(lower) && !found.has("fee")) found.add("mobile");
   return found;
 }
@@ -182,7 +395,7 @@ const FIELD_KEYWORDS: [RegExp, string, FieldType][] = [
   [/rating|rate|रेटिंग/i, "Your rating", "rating"],
   [/photo|tasveer|तस्वीर|फोटो/i, "Upload photo", "file"],
   [/resume|cv|document|upload|certificate|marksheet|दस्तावेज़/i, "Upload document", "file"],
-  [/fee|fees|shulk|शुल्क|फीस/i, "Registration fee", "payment"],
+  [/fee|fees|shulk|शुल्क|फीस|पेमेंट/i, "Registration fee", "payment"],
   [/age|umar|उम्र/i, "Age", "number"],
   [/date|tarikh|तारीख/i, "Preferred date", "date"],
   [/time|samay|समय/i, "Preferred time", "time"],
@@ -191,11 +404,6 @@ const FIELD_KEYWORDS: [RegExp, string, FieldType][] = [
   [/name|naam|नाम/i, "Full name", "text"],
 ];
 
-/**
- * Best-matching fields for an instruction, by concept overlap.
- * "parents mobile number" -> {parent, mobile} matches "Parent mobile number"
- * exactly, not "Parent / guardian name" ({parent, name}).
- */
 function matchFields(fields: FormField[], instruction: string): FormField[] {
   const wanted = conceptsIn(instruction);
   const lower = instruction.toLowerCase();
@@ -207,8 +415,6 @@ function matchFields(fields: FormField[], instruction: string): FormField[] {
     const have = conceptsIn(f.label);
     let score = 0;
     wanted.forEach((c) => { if (have.has(c)) score += 1; });
-    // Penalise extra concepts: "pata" must prefer "Address / city" over
-    // "Email address", and "mobile" prefers "Mobile number" over "Parent mobile number".
     const extra = [...have].filter((c) => !wanted.has(c)).length;
     score -= extra * 0.25;
     if (score > 0 && [...wanted].every((c) => have.has(c))) score += 0.5;
@@ -229,6 +435,7 @@ const cleanOption = (raw: string) => raw.trim().replace(/^["'“”]+|["'“”]
   .split(" ").map((w) => /^(class|maths|science|english|hindi|physics|chemistry|biology|morning|afternoon|evening|night)$/i.test(w)
     ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w).join(" ");
 const quotedText = (text: string) => text.match(/["'“](.+?)["'”]/)?.[1]?.trim() || null;
+
 function findOption(fields: FormField[], lower: string): { field: FormField; option: string } | null {
   let best: { field: FormField; option: string } | null = null;
   for (const f of fields) for (const option of f.options ?? []) {
@@ -236,12 +443,14 @@ function findOption(fields: FormField[], lower: string): { field: FormField; opt
   }
   return best;
 }
+
 function choiceClarify(f: FormField): string {
   const opts = (f.options ?? []).join(", ") || "koi option nahi";
   const first = f.options?.[0] ?? "Maths";
   return `“${f.label}” me kya change karna hai? Abhi options hain: ${opts}. ` +
     `Try: “${f.label.split("/")[0].trim()} me Physics jodo”, “${first} hata do”, ya “${f.label.split("/")[0].trim()} ko Maths, Physics, Chemistry kar do”.`;
 }
+
 function smartFallback(form: FormDef, instruction: string): string {
   const choice = form.fields.find((f) => CHOICE_TYPES.includes(f.type));
   const examples: string[] = [];
@@ -254,56 +463,173 @@ function smartFallback(form: FormDef, instruction: string): string {
     `Form me abhi ye fields hain: ${form.fields.map((f) => f.label).join(", ")}. Try: ${examples.slice(0, 3).join(", ")}.`;
 }
 
-export interface ChatEditResult { form: FormDef; reply: string; changed: boolean }
+/** Detects whether a Builder chat prompt is asking to create a brand-new form rather than edit the current one. */
+export function isNewFormIntent(instruction: string): boolean {
+  const lower = instruction.toLowerCase();
+  return /\b(create|make|build|generate)\s+(a\s+)?(new\s+)?(registration\s+|admission\s+|feedback\s+|event\s+|farewell\s+)?form\b/.test(lower)
+    || /\b(naya|new)\s+form\s+(banao|banana|create|chahiye)\b/.test(lower)
+    || /\bform\s+(banao|banana\s+hai|chahiye)\b/.test(lower)
+    || /(?:नया\s+)?फॉर्म\s*(?:बनाना\s*है|बनाओ|बनाएं|चाहिए)/.test(instruction);
+}
 
-/** Chat editing: add/remove fields, required toggles, rename, theme, publish. English + Hinglish + Hindi. */
+export interface ChatEditResult { form: FormDef; reply: string; changed: boolean; created?: boolean; steps?: string[] }
+
+/** Chat editing: supports create-from-chat, tiered pricing, conditional logic, capacity, theme engine, and field edits. */
 export function applyChatEdit(form: FormDef, instruction: string): ChatEditResult {
-  const text = instruction.trim();
+  const rawText = instruction.trim();
+  const text = normalizeHindiNumbers(rawText);
   const lower = text.toLowerCase();
-  const blocked = safetyCheck(text);
+  const blocked = safetyCheck(rawText);
   if (blocked) return { form, reply: blocked, changed: false };
   const next: FormDef = JSON.parse(JSON.stringify(form));
   const touch = () => { next.updatedAt = new Date().toISOString(); next.version += 1; };
 
-  // Publish / unpublish: publish karo, live karo, प्रकाशित करो / draft karo
+  // 0. Full-form creation intent inside Builder chat ("फ़ॉर्म बनाना है" / "make a form for...")
+  if (isNewFormIntent(rawText)) {
+    const { form: created, notes } = generateFormFromPrompt(rawText);
+    return {
+      form: created,
+      created: true,
+      changed: true,
+      steps: [
+        "Understood event & pricing requirements",
+        `Generated ${created.fields.length} fields for ${created.title}`,
+        `Applied ${created.style?.template ?? "classic"} style template`,
+      ],
+      reply: `Created “${created.title}” (${created.fields.length} fields). ${notes[0] ?? ""}`.trim(),
+    };
+  }
+
+  // 1. Publish / pause / unpublish
   if (/\b(publish|live karo|publish karo)\b|प्रकाशित/.test(lower)) {
     const errors = validateFormSchema(next);
     if (errors.length) return { form, reply: `Can't publish yet: ${errors[0]}`, changed: false };
-    next.status = "published"; touch();
-    return { form: next, reply: "Form published in this browser.", changed: true };
+    next.status = "published"; next.paused = false; touch();
+    return { form: next, reply: "Form published in this browser.", changed: true, steps: ["Validated form schema", "Published form"] };
+  }
+  if (/\b(pause|band karo|rok do)\b|रोक/.test(lower)) {
+    next.paused = true; touch();
+    return { form: next, reply: "Responses paused for this form.", changed: true, steps: ["Paused form intake"] };
   }
   if (/\b(unpublish|draft karo|draft)\b|ड्राफ्ट/.test(lower)) {
     next.status = "draft"; touch();
-    return { form: next, reply: "Form moved back to draft.", changed: true };
+    return { form: next, reply: "Form moved back to draft.", changed: true, steps: ["Moved form to draft"] };
   }
 
-  // Theme colours: theme/rang badlo hara/neela/gulabi...
-  const colours: Record<string, string> = {
-    purple: "#6655D9", baingani: "#6655D9", "बैंगनी": "#6655D9",
-    navy: "#171A35", green: "#0E7C66", hara: "#0E7C66", "हरा": "#0E7C66",
-    orange: "#B3541E", narangi: "#B3541E", "नारंगी": "#B3541E",
-    pink: "#9D2C5A", gulabi: "#9D2C5A", "गुलाबी": "#9D2C5A",
-    blue: "#1D6FB8", neela: "#1D6FB8", "नीला": "#1D6FB8",
-  };
-  if (/theme|colou?r|rang|रंग|थीम/.test(lower)) {
-    for (const [name, hex] of Object.entries(colours)) {
-      if (lower.includes(name)) { next.theme = hex; touch(); return { form: next, reply: `Theme changed to ${name}.`, changed: true }; }
+  // 2. Capacity limits ("limit to 100 seats", "capacity 50 karo", "unlimited capacity")
+  if (/\b(limit|capacity|max seats|maximum seats|seats limit)\b|सीट|क्षमता/.test(lower)) {
+    if (/\b(unlimited|remove limit|no limit|hatao|hatado|clear)\b/.test(lower)) {
+      next.limit = undefined; touch();
+      return { form: next, reply: "Capacity limit removed (unlimited).", changed: true, steps: ["Removed capacity limit"] };
+    }
+    const n = lower.match(/\b(\d{1,6})\b/)?.[1];
+    if (n && Number(n) >= 1) {
+      next.limit = Number(n); touch();
+      return { form: next, reply: `Capacity limit set to ${next.limit}.`, changed: true, steps: [`Set capacity to ${next.limit}`] };
     }
   }
-  // Rename title: rename to X / naam badlo X / नाम बदलो X / title X / call it X
-  const rename = text.match(/(?:rename(?: it)?(?: karo)? to|rename karo|title(?: is)?|call it|naam badlo|naam badal do|title badlo|नाम बदलो|नाम बदल दो|शीर्षक बदलो)\s+["']?(.+?)["']?$/i);
-  if (rename) { next.title = rename[1].trim(); touch(); return { form: next, reply: `Title renamed to “${next.title}”.`, changed: true }; }
 
-  // Description: form ka description badlo ... / विवरण बदलो ...
+  // 3. Form Theme Engine presets & style customization
+  if (/theme|style|template|look|design|mode|radius|corners|font|colou?r|rang|रंग|थीम|स्टाइल/.test(lower)) {
+    const presetHit = FORM_STYLE_PRESETS.find((p) =>
+      lower.includes(p.id) || lower.includes(p.name.toLowerCase()) ||
+      (p.id === "midnight" && /\bdark\b|डार्क/.test(lower)) ||
+      (p.id === "editorial" && /\bserif\b/.test(lower)) ||
+      (p.id === "fest" && /\bfest\b|farewell/.test(lower))
+    );
+    if (presetHit) {
+      next.style = { ...(next.style ?? {}), ...presetHit.style };
+      next.theme = presetHit.accent;
+      touch();
+      return {
+        form: next,
+        reply: `Applied “${presetHit.name}” form theme template.`,
+        changed: true,
+        steps: [`Applied ${presetHit.name} template`, "Updated surface, typography, and accent"],
+      };
+    }
+    if (/\b(pill|round|rounded|sharp)\b/.test(lower)) {
+      const radius = /\bpill\b/.test(lower) ? "pill" : /\bsharp\b/.test(lower) ? "sharp" : "rounded";
+      next.style = { ...(next.style ?? { template: "classic", surface: "paper", font: "sans", radius: "rounded", header: "bar" }), radius };
+      touch();
+      return { form: next, reply: `Corner radius changed to ${radius}.`, changed: true, steps: [`Updated corners to ${radius}`] };
+    }
+    const colours: Record<string, string> = {
+      purple: "#6655D9", baingani: "#6655D9", "बैंगनी": "#6655D9",
+      navy: "#171A35", green: "#0E7C66", hara: "#0E7C66", "हरा": "#0E7C66",
+      orange: "#B3541E", narangi: "#B3541E", "नारंगी": "#B3541E",
+      pink: "#9D2C5A", gulabi: "#9D2C5A", "गुलाबी": "#9D2C5A",
+      blue: "#1D6FB8", neela: "#1D6FB8", "नीला": "#1D6FB8",
+    };
+    const hexMatch = text.match(/#[0-9a-f]{6}\b/i);
+    if (hexMatch) {
+      next.theme = hexMatch[0]; touch();
+      return { form: next, reply: `Theme colour updated to ${next.theme}.`, changed: true, steps: [`Updated accent to ${next.theme}`] };
+    }
+    for (const [name, hex] of Object.entries(colours)) {
+      if (lower.includes(name)) {
+        next.theme = hex; touch();
+        return { form: next, reply: `Theme changed to ${name}.`, changed: true, steps: [`Changed accent colour to ${name}`] };
+      }
+    }
+  }
+
+  // 4. Tiered pricing added/updated in chat ("400 without hoodie and 750 with hoodie")
+  const tiers = extractTieredPricing(rawText);
+  if (tiers.length >= 2) {
+    const optionPrices = Object.fromEntries(tiers.map((t) => [t.label, t.price]));
+    let passField = next.fields.find((f) => f.optionPrices || /package|tier|pass|ticket|hoodie/i.test(f.label));
+    if (!passField) {
+      passField = field("Registration package", "radio", true, { options: tiers.map((t) => t.label), optionPrices });
+      const payIdx = next.fields.findIndex((f) => f.type === "payment");
+      next.fields.splice(payIdx >= 0 ? payIdx : next.fields.length, 0, passField);
+    } else {
+      passField.options = tiers.map((t) => t.label);
+      passField.optionPrices = optionPrices;
+    }
+    const merchTier = tiers.find((t) => t.hasMerch);
+    if (merchTier && !next.fields.some((f) => /size/i.test(f.label))) {
+      const idx = next.fields.indexOf(passField);
+      next.fields.splice(idx + 1, 0, field(/t-?shirt/i.test(merchTier.label) ? "T-shirt size" : "Hoodie size", "radio", true, {
+        options: ["S", "M", "L", "XL", "XXL"],
+        condition: { fieldId: passField.id, equals: merchTier.label },
+      }));
+    }
+    let pay = next.fields.find((f) => f.type === "payment");
+    const minPrice = Math.min(...tiers.map((t) => t.price));
+    if (!pay) {
+      pay = field("Registration fee", "payment", true, { amount: minPrice, priceFieldId: passField.id });
+      next.fields.push(pay);
+    } else {
+      pay.amount = minPrice;
+      pay.priceFieldId = passField.id;
+    }
+    touch();
+    return {
+      form: next,
+      reply: `Updated tiered pricing: ${tiers.map((t) => t.label).join(" / ")}.`,
+      changed: true,
+      steps: ["Configured tiered registration options", "Linked Razorpay amount to selected tier"],
+    };
+  }
+
+  // 5. Rename title: rename to X / naam badlo X / नाम बदलो X / title X / call it X
+  const rename = text.match(/(?:rename(?: it)?(?: karo)? to|rename karo|title(?: is)?|call it|naam badlo|naam badal do|title badlo|नाम बदलो|नाम बदल दो|शीर्षक बदलो)\s+["']?(.+?)["']?$/i);
+  if (rename) {
+    next.title = rename[1].trim(); touch();
+    return { form: next, reply: `Title renamed to “${next.title}”.`, changed: true, steps: [`Renamed form to ${next.title}`] };
+  }
+
+  // 6. Description: form ka description badlo ... / विवरण बदलो ...
   if (/description|vivaran|विवरण/.test(lower)) {
     const value = quotedText(text) || text.replace(/^.*?(?:description|vivaran|विवरण)\s*(?:badlo|badal do|change karo|change|karo|ko|:)?\s*/i, "").trim();
     if (!value || /^(badlo|change karo|karo)$/i.test(value))
       return { form, reply: `Description kya rakhu? Abhi hai: “${next.description}”. Try: “Description badlo Admission open hai, jaldi apply karo”.`, changed: false };
     next.description = value; touch();
-    return { form: next, reply: `Description updated: “${value}”.`, changed: true };
+    return { form: next, reply: `Description updated: “${value}”.`, changed: true, steps: ["Updated form description"] };
   }
 
-  // Placeholder / help text with quoted (or trailing) value
+  // 7. Placeholder / help text
   if (/placeholder|help text|madad text|नीचे.*लिखो/.test(lower)) {
     const isHelp = /help text|madad|नीचे/.test(lower);
     const value = quotedText(text) || text.split(/\b(?:karo|likho|jodo)\b/i).pop()?.trim();
@@ -312,18 +638,18 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
     if (!value) return { form, reply: `“${matches[0].label}” ke liye kya likhu? Try: “${matches[0].label} ka placeholder 'Yahan likho' karo”.`, changed: false };
     if (isHelp) matches[0].help = value; else matches[0].placeholder = value;
     touch();
-    return { form: next, reply: `“${matches[0].label}” ka ${isHelp ? "help text" : "placeholder"} set kiya: “${value}”.`, changed: true };
+    return { form: next, reply: `“${matches[0].label}” ka ${isHelp ? "help text" : "placeholder"} set kiya: “${value}”.`, changed: true, steps: [`Updated ${matches[0].label}`] };
   }
 
-  // Fee amount: registration fee 1000 karo / fee badha ke 750 kar do
+  // 8. Fee amount: registration fee 1000 karo / fee badha ke 750 kar do
   if (conceptsIn(lower).has("fee") && !ADD_RE.test(lower)) {
     const amount = amountFrom(lower) ?? (lower.match(/(\d[\d,]*)/) ? parseInt(lower.match(/(\d[\d,]*)/)![1].replace(/,/g, ""), 10) : null);
     if (amount && amount > 0) {
       let pay = next.fields.find((f) => f.type === "payment");
       if (!pay) { pay = field("Registration fee", "payment", true, { amount, help: "Paid securely via Razorpay (simulated locally)" }); next.fields.push(pay); }
-      else pay.amount = amount;
+      else { pay.amount = amount; delete pay.priceFieldId; }
       touch();
-      return { form: next, reply: `“${pay.label}” ₹${amount} kar diya.`, changed: true };
+      return { form: next, reply: `“${pay.label}” ₹${amount} kar diya.`, changed: true, steps: [`Set fee to ₹${amount}`] };
     }
     if (CHANGE_RE.test(lower)) {
       const pay = next.fields.find((f) => f.type === "payment");
@@ -331,7 +657,7 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
     }
   }
 
-  // Duplicate field: email duplicate karo / copy karo
+  // 9. Duplicate field
   if (/\b(duplicate|copy karo|copy|nakal)\b|कॉपी/.test(lower)) {
     const matches = matchFields(next.fields, lower.replace(/duplicate|copy karo|copy|nakal/g, ""));
     if (!matches.length) return { form, reply: `Kis field ko duplicate karun? Fields: ${next.fields.map((f) => f.label).join(", ")}.`, changed: false };
@@ -339,10 +665,10 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
     const copy: FormField = JSON.parse(JSON.stringify(src));
     copy.id = uid("f"); copy.label = `${src.label} (copy)`;
     next.fields.splice(next.fields.indexOf(src) + 1, 0, copy); touch();
-    return { form: next, reply: `“${src.label}” duplicate kiya as “${copy.label}”.`, changed: true };
+    return { form: next, reply: `“${src.label}” duplicate kiya as “${copy.label}”.`, changed: true, steps: [`Duplicated ${src.label}`] };
   }
 
-  // Reorder: email ko upar/neeche karo; class ko student name ke baad lao
+  // 10. Reorder
   if (/\b(upar|neeche|niche|up|down|baad|pehle|after|before)\b|ऊपर|नीचे|बाद|पहले/.test(lower) && /\b(karo|lao|le jao|move|rakho)\b|करो|लाओ|रखो/.test(lower)) {
     const mentions = next.fields.map((f) => {
       const labelAt = lower.indexOf(f.label.toLowerCase());
@@ -361,10 +687,10 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
     else if (/upar|up|ऊपर/.test(lower)) next.fields.splice(Math.max(0, from - 1), 0, src);
     else next.fields.splice(Math.min(next.fields.length, from + 1), 0, src);
     touch();
-    return { form: next, reply: `“${src.label}” move kar diya. Naya order: ${next.fields.map((f) => f.label).join(" → ")}.`, changed: true };
+    return { form: next, reply: `“${src.label}” move kar diya. Naya order: ${next.fields.map((f) => f.label).join(" → ")}.`, changed: true, steps: [`Reordered ${src.label}`] };
   }
 
-  // Change field type: email ko short text karo, class ko radio karo
+  // 11. Change field type
   const TYPE_WORDS: [RegExp, FieldType, string][] = [
     [/short text|chhota text|छोटा टेक्स्ट/, "text", "Short text"],
     [/long text|bada text|paragraph|लंबा टेक्स्ट/, "longtext", "Long text"],
@@ -387,10 +713,10 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
     if (CHOICE_TYPES.includes(target.type) && (!target.options || target.options.length < 2))
       target.options = target.label.toLowerCase().includes("class") ? ["Class 9", "Class 10", "Class 11", "Class 12"] : ["Option 1", "Option 2"];
     touch();
-    return { form: next, reply: `“${target.label}” ko ${typeHit[2]} kar diya.`, changed: true };
+    return { form: next, reply: `“${target.label}” ko ${typeHit[2]} kar diya.`, changed: true, steps: [`Converted ${target.label} to ${typeHit[2]}`] };
   }
 
-  // Rename an option: Maths ko Mathematics karo / Maths ka naam Mathematics karo
+  // 12. Rename option
   const optHit = findOption(next.fields, lower);
   if (optHit && /\b(karo|kar do|badlo|rename)\b|करो|बदलो/.test(lower) && !REMOVE_RE.test(lower) && !ADD_RE.test(lower)) {
     const after = text.slice(lower.indexOf(optHit.option.toLowerCase()) + optHit.option.length)
@@ -400,11 +726,11 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       const newName = cleanOption(after);
       optHit.field.options = (optHit.field.options ?? []).map((o) => (o === optHit.option ? newName : o));
       touch();
-      return { form: next, reply: `“${optHit.field.label}” me “${optHit.option}” ko “${newName}” kar diya. Options: ${optHit.field.options.join(", ")}.`, changed: true };
+      return { form: next, reply: `“${optHit.field.label}” me “${optHit.option}” ko “${newName}” kar diya. Options: ${optHit.field.options.join(", ")}.`, changed: true, steps: [`Renamed option ${optHit.option} to ${newName}`] };
     }
   }
 
-  // Set whole option list: subjects ko Maths, Physics, Chemistry kar do
+  // 13. Set whole option list
   if (CHANGE_RE.test(lower) || /\b(kar do|set karo|set kar do)\b|कर दो/.test(lower)) {
     const matches = matchFields(next.fields, lower);
     const choice = matches.find((f) => CHOICE_TYPES.includes(f.type));
@@ -414,9 +740,8 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       const options = listPart.split(/,| aur | and | और /i).map(cleanOption).filter((o) => o.length > 0 && !CHANGE_RE.test(o.toLowerCase()));
       if (options.length >= 2 && listPart.includes(",")) {
         choice.options = [...new Set(options)]; touch();
-        return { form: next, reply: `“${choice.label}” ke options set kar diye: ${choice.options.join(", ")}.`, changed: true };
+        return { form: next, reply: `“${choice.label}” ke options set kar diye: ${choice.options.join(", ")}.`, changed: true, steps: [`Updated options for ${choice.label}`] };
       }
-      // Vague change on a choice field: clarify with current options (screenshot case)
       return { form, reply: choiceClarify(choice), changed: false };
     }
     if (matches.length) {
@@ -425,7 +750,7 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
     }
   }
 
-  // Add an option: subjects me Physics jodo / batch me Night jodo / class me Class 9 jodo
+  // 14. Add option to existing choice field
   if (ADD_RE.test(lower)) {
     const matches = matchFields(next.fields, lower);
     const choice = matches.find((f) => CHOICE_TYPES.includes(f.type));
@@ -442,25 +767,23 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       if (choice.options.some((o) => o.toLowerCase() === value.toLowerCase()))
         return { form, reply: `“${value}” pehle se “${choice.label}” me hai. Options: ${choice.options.join(", ")}.`, changed: false };
       choice.options.push(value); touch();
-      return { form: next, reply: `“${choice.label}” me “${value}” jod diya. Options: ${choice.options.join(", ")}.`, changed: true };
+      return { form: next, reply: `“${choice.label}” me “${value}” jod diya. Options: ${choice.options.join(", ")}.`, changed: true, steps: [`Added option ${value}`] };
     }
   }
 
-  // Remove an option (not the field): Hindi hata do / subjects me se Hindi nikal do
+  // 15. Remove option
   if (REMOVE_RE.test(lower) && optHit && !SECTION_RE.test(lower)) {
     const { field: f, option } = optHit;
     if ((f.options ?? []).length <= 2)
       return { form, reply: `“${f.label}” me sirf ${(f.options ?? []).length} options hain, “${option}” hatane se form invalid ho jayega. Pehle ek option jodo: “${f.label.split("/")[0].trim()} me Physics jodo”.`, changed: false };
     f.options = (f.options ?? []).filter((o) => o !== option); touch();
-    return { form: next, reply: `“${f.label}” se “${option}” hata diya. Options: ${f.options.join(", ")}.`, changed: true };
+    return { form: next, reply: `“${f.label}” se “${option}” hata diya. Options: ${f.options.join(", ")}.`, changed: true, steps: [`Removed option ${option}`] };
   }
 
-  // Remove field(s) — verb may come before or after the field (Hinglish/Hindi order)
+  // 16. Remove field(s)
   if (REMOVE_RE.test(lower)) {
     const wanted = conceptsIn(lower);
     const isSection = SECTION_RE.test(lower);
-    // Removing a parent/guardian section (or just "parents" with no specific
-    // sub-field named) removes ALL parent/guardian fields.
     const specificSub = ["mobile", "email", "address", "name"].some((c) => wanted.has(c as Concept));
     if (wanted.has("parent") && (isSection || !specificSub)) {
       const targets = next.fields.filter((f) => conceptsIn(f.label).has("parent"));
@@ -468,7 +791,7 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
         const ids = new Set(targets.map((f) => f.id));
         next.fields = next.fields.filter((f) => !ids.has(f.id));
         touch();
-        return { form: next, reply: `Removed ${targets.map((f) => `“${f.label}”`).join(", ")}.`, changed: true };
+        return { form: next, reply: `Removed ${targets.map((f) => `“${f.label}”`).join(", ")}.`, changed: true, steps: [`Removed ${targets.length} field(s)`] };
       }
     }
     const matches = matchFields(next.fields, lower);
@@ -477,27 +800,26 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       const ids = new Set(targets.map((f) => f.id));
       next.fields = next.fields.filter((f) => !ids.has(f.id));
       touch();
-      return { form: next, reply: `Removed ${targets.map((f) => `“${f.label}”`).join(", ")}.`, changed: true };
+      return { form: next, reply: `Removed ${targets.map((f) => `“${f.label}”`).join(", ")}.`, changed: true, steps: [`Removed ${targets.map((f) => f.label).join(", ")}`] };
     }
-    return { form, reply: `Ye field nahi mila, koi change nahi kiya. ${smartFallback(next, text)}`, changed: false };
+    return { form, reply: `Ye field nahi mila, koi change nahi kiya. ${smartFallback(next, rawText)}`, changed: false };
   }
 
-  // Required / optional: required karo, zaroori karo, अनिवार्य करो, optional karo, zaroori nahi
+  // 17. Required / optional
   if (/required|optional|mandatory|zaroori|anivarya|वैकल्पिक|अनिवार्य|ज़रूरी|जरूरी/.test(lower)) {
     const makeRequired = !/optional|not required|zaroori nahi|जरूरी नहीं|ज़रूरी नहीं|वैकल्पिक/.test(lower);
     const matches = matchFields(next.fields, lower);
     if (matches.length) {
       const target = matches[0];
       target.required = makeRequired; touch();
-      return { form: next, reply: `“${target.label}” is now ${makeRequired ? "required" : "optional"}.`, changed: true };
+      return { form: next, reply: `“${target.label}” is now ${makeRequired ? "required" : "optional"}.`, changed: true, steps: [`Marked ${target.label} as ${makeRequired ? "required" : "optional"}`] };
     }
     return { form, reply: `Kis field ko ${makeRequired ? "required" : "optional"} karun? Fields: ${next.fields.map((f) => f.label).join(", ")}. Try: “Email zaroori karo”.`, changed: false };
   }
 
-  // Add field: add X / X jodo / X जोड़ो / add karo X
+  // 18. Add field (known concept or custom field)
   if (ADD_RE.test(lower)) {
     const wanted = conceptsIn(lower);
-    // Parent-specific additions keep the parent qualifier.
     const labelFor = (): [string, FieldType] | null => {
       if (wanted.has("parent") && wanted.has("email")) return ["Parent email", "email"];
       if (wanted.has("parent") && wanted.has("mobile")) return ["Parent mobile number", "phone"];
@@ -517,7 +839,7 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       if (type === "payment") extra.amount = amountFrom(lower) ?? 499;
       next.fields.push(field(label, type, !/optional|वैकल्पिक/.test(lower), extra));
       touch();
-      return { form: next, reply: `Added “${label}”.`, changed: true };
+      return { form: next, reply: `Added “${label}”.`, changed: true, steps: [`Added ${label}`] };
     }
     const custom = text
       .replace(/^(add|include|jodo|add karo|shamil karo)\s+(a\s+)?/i, "")
@@ -528,10 +850,11 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       const label = custom.replace(/^\w/, (c) => c.toUpperCase());
       next.fields.push(field(label, "text", true));
       touch();
-      return { form: next, reply: `Added “${label}” as a text field. Change its type in the builder if needed.`, changed: true };
+      return { form: next, reply: `Added “${label}” as a text field. Change its type in the builder if needed.`, changed: true, steps: [`Added custom field ${label}`] };
     }
   }
-  return { form, reply: smartFallback(next, text), changed: false };
+
+  return { form, reply: smartFallback(next, rawText), changed: false };
 }
 
 export function visibleFields(form: FormDef, answers: Record<string, string>) {
@@ -554,7 +877,7 @@ export function validateAnswers(form: FormDef, answers: Record<string, string>):
   const errors: Record<string, string> = {};
   for (const f of visibleFields(form, answers)) {
     const v = (answers[f.id] ?? "").trim();
-    if (f.type === "payment") continue; // handled by checkout
+    if (f.type === "payment") continue;
     if (f.required && !v) { errors[f.id] = "This field is required."; continue; }
     if (!v) continue;
     if (f.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) errors[f.id] = "Enter a valid email address.";

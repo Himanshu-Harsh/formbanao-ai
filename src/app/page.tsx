@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import Builder from "@/components/Builder";
+import Builder, { AiActivity } from "@/components/Builder";
 import ResponseGrid from "@/components/ResponseGrid";
 import Workspace, { View } from "@/components/Workspace";
 import Dashboard from "@/components/Dashboard";
@@ -29,6 +29,7 @@ export default function Home() {
   const [grid, setGrid] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
   const [openResponse, setOpenResponse] = useState<string | null>(null);
+  const [aiActivity, setAiActivity] = useState<AiActivity | null>(null);
   const history = useRef<FormDef[]>([]);
   const lastEditRef = useRef<{ formId: string; at: number } | null>(null);
   const [oauth, setOauth] = useState<GoogleOAuthStatus | null>(null);
@@ -170,6 +171,11 @@ export default function Home() {
     update((s) => ({ ...s, forms: [created, ...s.forms] }));
     open(created.id, "builder");
     setQuery("");
+    setAiActivity({
+      id: Date.now(),
+      steps: [`Built ${created.fields.length} fields`, `Applied ${created.style?.template ?? "classic"} template`],
+      fieldIds: created.fields.map((f) => f.id),
+    });
     setChatLog([{ role: "agent", text: `${mode === "gemini" ? "Gemini" : "Local parser"} created ${created.fields.length} fields. Try “Add parent email” or “Mobile optional karo”.` }]);
   };
 
@@ -181,6 +187,41 @@ export default function Home() {
     const context = pendingClarify
       ? { originalCommand: pendingClarify.originalCommand, question: pendingClarify.question, answer: command }
       : null;
+
+    const applyAiResult = async (action: "edit" | "create", nextForm: FormDef, message: string, label: string, steps?: string[]) => {
+      setPendingClarify(null);
+      if (action === "create") {
+        update((s) => ({ ...s, forms: [nextForm, ...s.forms] }));
+        setSelectedId(nextForm.id);
+        history.current = [];
+        lastEditRef.current = null;
+        setAnswers({});
+        setAiActivity({
+          id: Date.now(),
+          steps: steps?.length ? steps : [`Created ${nextForm.title}`, `Added ${nextForm.fields.length} fields`],
+          fieldIds: nextForm.fields.map((f) => f.id),
+        });
+        setChatLog((log) => [...log, { role: "agent", text: `[${label}] ${message}` }]);
+        return;
+      }
+      if (nextForm.status === "published" && form.status === "draft") {
+        await publish(nextForm);
+        setChatLog((log) => [...log, { role: "agent", text: `[${label}] ${message}` }]);
+        return;
+      }
+      const prevById = new Map(form.fields.map((f) => [f.id, JSON.stringify(f)]));
+      const changedIds = nextForm.fields
+        .filter((f) => prevById.get(f.id) !== JSON.stringify(f))
+        .map((f) => f.id);
+      replaceForm(nextForm);
+      setAiActivity({
+        id: Date.now(),
+        steps: steps?.length ? steps : ["Updated form schema"],
+        fieldIds: changedIds.length ? changedIds : nextForm.fields.slice(0, 1).map((f) => f.id),
+      });
+      setChatLog((log) => [...log, { role: "agent", text: `[${label}] ${message}` }]);
+    };
+
     try {
       const res = await fetch("/api/ai/edit", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -193,19 +234,17 @@ export default function Home() {
       if (data.action === "clarify") {
         setPendingClarify({ originalCommand: context?.originalCommand ?? command, question: data.question, options: data.options });
         setChatLog((log) => [...log, { role: "agent", text: `[${label}] ${data.question}` }]);
-      } else {
-        setPendingClarify(null);
-        if (data.form?.status === "published" && form.status === "draft") { await publish(data.form); return; }
-        if (data.form) replaceForm(data.form);
-        setChatLog((log) => [...log, { role: "agent", text: `[${label}] ${data.message}` }]);
+      } else if (data.form) {
+        await applyAiResult(data.action === "create" ? "create" : "edit", data.form, data.message, label, data.steps);
       }
     } catch {
-      // Offline fallback: local parser, clearly labelled.
       const result = applyChatEdit(form, context ? `${context.originalCommand} ${command}` : command);
-      if (result.changed && result.form.status === "published" && form.status === "draft") { setPendingClarify(null); await publish(result.form); return; }
-      if (result.changed) { setPendingClarify(null); replaceForm(result.form); }
-      else setPendingClarify({ originalCommand: context?.originalCommand ?? command, question: result.reply });
-      setChatLog((log) => [...log, { role: "agent", text: `[Local fallback] ${result.reply}` }]);
+      if (result.changed) {
+        await applyAiResult(result.created ? "create" : "edit", result.form, result.reply, "Local fallback", result.steps);
+      } else {
+        setPendingClarify({ originalCommand: context?.originalCommand ?? command, question: result.reply });
+        setChatLog((log) => [...log, { role: "agent", text: `[Local fallback] ${result.reply}` }]);
+      }
     } finally { setChatBusy(false); }
   };
 
@@ -241,6 +280,7 @@ export default function Home() {
       {form && <>
         {view === "builder" && <Builder form={form} seats={remaining(form, formResponses)} replaceForm={replaceForm}
           busy={chatBusy} chat={chat} chatLog={chatLog} setChat={setChat} clarify={pendingClarify} sendChat={sendChat}
+          aiActivity={aiActivity}
           answers={answers} answer={(id, value) => setAnswers(a => ({...a, [id]:value}))}/>}
 
         {view === "respond" && <Intake key={form.id} form={form} state={state} refresh={setState} navigate={setView}/>}
