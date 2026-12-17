@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
     form: body.form,
     command: body.command.trim(),
     context: body.context ?? null,
-    history: Array.isArray(body.history) ? body.history.slice(-6) : [],
+    history: Array.isArray(body.history) ? body.history.slice(-12) : [],
   });
   return NextResponse.json(result);
 }

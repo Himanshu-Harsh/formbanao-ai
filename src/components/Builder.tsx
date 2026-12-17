@@ -7,6 +7,7 @@ import { formSurfaceVars, resolveFormStyle } from "@/lib/themes";
 import FormRenderer from "./FormRenderer";
 import FieldInspector from "./FieldInspector";
 import ThemeEditor from "./ThemeEditor";
+import VoiceMicButton from "./VoiceMicButton";
 
 export interface AiActivity {
   id: number;
@@ -27,6 +28,7 @@ interface Props {
   clarify: {options?: string[]} | null;
   sendChat: (text?: string) => void;
   aiActivity?: AiActivity | null;
+  toast?: (message: string) => void;
 }
 
 const THINKING_PHASES = [
@@ -35,7 +37,7 @@ const THINKING_PHASES = [
   "Applying validation & theme preview…",
 ];
 
-function Copilot({ chat, setChat, chatLog, clarify, sendChat, busy }: Pick<Props, "chat" | "setChat" | "chatLog" | "clarify" | "sendChat" | "busy">) {
+function Copilot({ chat, setChat, chatLog, clarify, sendChat, busy, toast }: Pick<Props, "chat" | "setChat" | "chatLog" | "clarify" | "sendChat" | "busy" | "toast">) {
   const log = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState(0);
   useEffect(() => {
@@ -67,9 +69,16 @@ function Copilot({ chat, setChat, chatLog, clarify, sendChat, busy }: Pick<Props
     <div className="chat-box">
       <textarea id="chat" rows={2} aria-label="Message AI" placeholder={clarify ? "Reply to the question…" : "Describe a form or edit…"} value={chat} onChange={e => setChat(e.target.value)}
         onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }}/>
-      <div className="flex justify-between items-center pl-1">
-        <span className="text-xs text-slate2">Shift + Enter for a new line</span>
-        <button className="btn-primary" aria-label="Send" disabled={busy || !chat.trim()} onClick={() => sendChat()}><ArrowUp/></button>
+      <div className="flex justify-between items-center gap-2 pl-1 flex-wrap">
+        <VoiceMicButton
+          compact
+          value={chat}
+          onChange={setChat}
+          onAutoSend={(text) => sendChat(text)}
+          onError={toast}
+          disabled={busy}
+        />
+        <button className="btn-primary ml-auto" aria-label="Send" disabled={busy || !chat.trim()} onClick={() => sendChat()}><ArrowUp/></button>
       </div>
     </div>
   </>;

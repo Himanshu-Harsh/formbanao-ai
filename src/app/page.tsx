@@ -176,7 +176,8 @@ export default function Home() {
       steps: [`Built ${created.fields.length} fields`, `Applied ${created.style?.template ?? "classic"} template`],
       fieldIds: created.fields.map((f) => f.id),
     });
-    setChatLog([{ role: "agent", text: `${mode === "gemini" ? "Gemini" : "Local parser"} created ${created.fields.length} fields. Try “Add parent email” or “Mobile optional karo”.` }]);
+    const modeLabel = mode === "gemini" ? "Gemini" : mode === "openrouter" ? "OpenRouter" : "Local parser";
+    setChatLog([{ role: "agent", text: `${modeLabel} created ${created.fields.length} fields. Try “Add parent email” or “Mobile optional karo”.` }]);
   };
 
   const sendChat = async (override?: string) => {
@@ -225,12 +226,13 @@ export default function Home() {
     try {
       const res = await fetch("/api/ai/edit", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ form, command, context, history: chatLog.slice(-6) }),
+        body: JSON.stringify({ form, command, context, history: chatLog.slice(-12) }),
       });
       const data = await res.json();
       if (res.status === 422) return toast(data.error);
       if (!res.ok) throw new Error(data.error ?? "AI edit failed");
-      const label = data.mode === "gemini" ? "Gemini" : "Local fallback";
+      if (data.fallbackReason) console.warn("[FormBanao AI fallback]", data.fallbackReason);
+      const label = data.mode === "gemini" ? "Gemini" : data.mode === "openrouter" ? "OpenRouter" : "Local fallback";
       if (data.action === "clarify") {
         setPendingClarify({ originalCommand: context?.originalCommand ?? command, question: data.question, options: data.options });
         setChatLog((log) => [...log, { role: "agent", text: `[${label}] ${data.question}` }]);
@@ -280,7 +282,7 @@ export default function Home() {
       {form && <>
         {view === "builder" && <Builder form={form} seats={remaining(form, formResponses)} replaceForm={replaceForm}
           busy={chatBusy} chat={chat} chatLog={chatLog} setChat={setChat} clarify={pendingClarify} sendChat={sendChat}
-          aiActivity={aiActivity}
+          aiActivity={aiActivity} toast={toast}
           answers={answers} answer={(id, value) => setAnswers(a => ({...a, [id]:value}))}/>}
 
         {view === "respond" && <Intake key={form.id} form={form} state={state} refresh={setState} navigate={setView}/>}

@@ -33,8 +33,11 @@ export function simulateRefund(payment: Payment): Payment {
 
 /**
  * Computes the effective INR payment amount for the current answers,
- * supporting fixed fees, option-tiered pricing (e.g. Without Hoodie / With Hoodie),
- * multi-select add-ons, and optional quantity multiplication.
+ * supporting:
+ * 1) Fixed fee (fee.amount)
+ * 2) Option-tiered pricing (pricingField.optionPrices)
+ * 3) Per-selected-item pricing (checkboxes pricingField without optionPrices: fee.amount * selectedCount)
+ * 4) Numeric count pricing (number pricingField or form.quantityFieldId with multiplyByQuantity)
  */
 export function resolvePaymentAmount(form: FormDef, answers: Record<string, string>): number {
   const visible = visibleFields(form, answers);
@@ -44,8 +47,8 @@ export function resolvePaymentAmount(form: FormDef, answers: Record<string, stri
   let unitAmount = fee.amount ?? 0;
   if (fee.priceFieldId) {
     const pricingField = visible.find((f) => f.id === fee.priceFieldId);
+    const raw = pricingField ? (answers[pricingField.id] ?? "").trim() : "";
     if (pricingField?.optionPrices) {
-      const raw = (answers[pricingField.id] ?? "").trim();
       if (raw) {
         const selected = pricingField.type === "checkboxes"
           ? raw.split(",").map((s) => s.trim()).filter(Boolean)
@@ -56,10 +59,16 @@ export function resolvePaymentAmount(form: FormDef, answers: Record<string, stri
         const prices = Object.values(pricingField.optionPrices).filter((n) => n > 0);
         if (prices.length && unitAmount <= 0) unitAmount = Math.min(...prices);
       }
+    } else if (pricingField?.type === "checkboxes" && raw) {
+      const selectedCount = raw.split(",").map((s) => s.trim()).filter(Boolean).length;
+      if (selectedCount > 0) unitAmount = unitAmount * selectedCount;
+    } else if (pricingField?.type === "number" && raw) {
+      const qty = Number(raw);
+      if (Number.isFinite(qty) && qty >= 1) unitAmount = Math.round(unitAmount * Math.floor(qty));
     }
   }
 
-  if (fee.multiplyByQuantity && form.quantityFieldId) {
+  if (fee.multiplyByQuantity && form.quantityFieldId && form.quantityFieldId !== fee.priceFieldId) {
     const qty = Number(answers[form.quantityFieldId]);
     if (Number.isFinite(qty) && qty >= 1) return Math.round(unitAmount * Math.floor(qty));
   }

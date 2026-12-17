@@ -1,5 +1,6 @@
 import { FormDef, FormField, FieldType, FormStyle, slugify, uid } from "./types";
 import { FORM_STYLE_PRESETS, getFormPreset } from "./themes";
+import { retrieveNicheContext } from "./nicheRag";
 
 /**
  * Custom AI agent — local deterministic implementation + shared validation.
@@ -56,18 +57,18 @@ export function normalizeHindiNumbers(input: string): string {
   const scaleMod = "(सा[धढ]़?े|sadhe|saadhe|सवा|sava|पौने|paune)";
 
   // 1. Fixed fractions: डेढ़ (1.5) & ढाई (2.5) with optional सौ / हजार
-  text = text.replace(/(डेढ़|डेढ|dedh)\s*(सौ|sau|हजार|हज़ार|hazaar|hajar)?/gi, (_, __, sc?: string) => {
+  text = text.replace(/(डेढ़|डेढ|dedh)\s*(सौ|sau|हजार|हज़ार|hazaar|hajar|hazar)?/gi, (_, __, sc?: string) => {
     if (!sc) return "1.5";
     return /सौ|sau/i.test(sc) ? "150" : "1500";
   });
-  text = text.replace(/(ढाई|dhai)\s*(सौ|sau|हजार|हज़ार|hazaar|hajar)?/gi, (_, __, sc?: string) => {
+  text = text.replace(/(ढाई|dhai)\s*(सौ|sau|हजार|हज़ार|hazaar|hajar|hazar)?/gi, (_, __, sc?: string) => {
     if (!sc) return "2.5";
     return /सौ|sau/i.test(sc) ? "250" : "2500";
   });
 
   // 2. Modifier + number + optional scale ("साढ़े सात सौ" -> 750, "साढ़े 700" -> 750)
   text = text.replace(
-    new RegExp(`${scaleMod}\\s+${numTok}(?:\\s+(सौ|sau|हजार|हज़ार|hazaar|hajar))?`, "gi"),
+    new RegExp(`${scaleMod}\\s+${numTok}(?:\\s+(सौ|sau|हजार|हज़ार|hazaar|hajar|hazar))?`, "gi"),
     (full, mod: string, rawNum: string, scale?: string) => {
       const base = parseHindiToken(rawNum);
       if (base === null) return full;
@@ -82,9 +83,9 @@ export function normalizeHindiNumbers(input: string): string {
     }
   );
 
-  // 3. Plain Hindi word + scale ("पांच सौ" -> 500, "दो हजार" -> 2000)
+  // 3. Plain Hindi word + scale ("पांच सौ" -> 500, "दो हजार" / "do hazar" -> 2000)
   text = text.replace(
-    new RegExp(`${numTok}\\s+(सौ|sau|हजार|हज़ार|hazaar|hajar)`, "gi"),
+    new RegExp(`${numTok}\\s+(सौ|sau|हजार|हज़ार|hazaar|hajar|hazar)`, "gi"),
     (full, rawNum: string, scale: string) => {
       const base = parseHindiToken(rawNum);
       if (base === null) return full;
@@ -170,6 +171,43 @@ export function extractTieredPricing(prompt: string): TierOption[] {
   return tiers.length >= 2 ? tiers : [];
 }
 
+export interface PerItemPricing { unit: string; price: number }
+
+function normalizeUnitNoun(raw: string): string {
+  const t = raw.toLowerCase();
+  if (/subject|सब्जेक्ट|विषय/.test(t)) return "subject";
+  if (/paper|पेपर/.test(t)) return "paper";
+  if (/course|कोर्स/.test(t)) return "course";
+  if (/seat|सीट/.test(t)) return "seat";
+  if (/ticket|टिकट/.test(t)) return "ticket";
+  return "item";
+}
+
+/**
+ * Extracts per-unit pricing such as:
+ * - "एक सब्जेक्ट का चार्ज होगा 2,000 रुपए"
+ * - "har ek subject do hazar rupaye ka hai"
+ * - "₹500 per ticket" / "2000 per subject"
+ */
+export function extractPerItemPricing(prompt: string): PerItemPricing | null {
+  const norm = normalizeHindiNumbers(prompt);
+  const unitPat = "(subjects?|papers?|courses?|seats?|tickets?|items?|सब्जेक्ट|पेपर|विषय|कोर्स|सीट|टिकट)";
+  const quantPat = "(?:per|each|every|har\\s*ek|har|ek|1|प्रत्येक|प्रति|हर\\s*एक|हर|एक)";
+  const pricePat = "(?:₹|rs\\.?|inr)?\\s*(\\d[\\d,]*)\\s*(?:₹|rs\\.?|inr|rupees|rupaye|रुपये|रुपए|\\/-)?";
+
+  const m1 = norm.match(new RegExp(`${quantPat}\\s+${unitPat}[^\\d]{0,36}${pricePat}`, "i"));
+  if (m1) {
+    const price = parseInt(m1[2].replace(/,/g, ""), 10);
+    if (price > 0) return { unit: normalizeUnitNoun(m1[1]), price };
+  }
+  const m2 = norm.match(new RegExp(`${pricePat}\\s*(?:per|each|har\\s*ek|har|प्रति)\\s+${unitPat}`, "i"));
+  if (m2) {
+    const price = parseInt(m2[1].replace(/,/g, ""), 10);
+    if (price > 0) return { unit: normalizeUnitNoun(m2[2]), price };
+  }
+  return null;
+}
+
 function extractInstitutionPrefix(prompt: string): string | null {
   const en = prompt.match(/\b(?:at|for|in|from)\s+([A-Z][A-Za-z0-9&'.-]*(?:\s+[A-Z][A-Za-z0-9&'.-]*){0,3}\s+(?:University|College|Institute|Academy|School|Classes))\b/);
   if (en) return en[1].trim();
@@ -182,6 +220,8 @@ function extractInstitutionPrefix(prompt: string): string | null {
 export function inferTitle(prompt: string): string {
   const p = prompt.toLowerCase();
   const org = extractInstitutionPrefix(prompt);
+  if (/back\s*paper|re-?exam|supplementary|backlog|reappear|carry\s*over|बैक\s*पेपर|बैक\s*सबमिशन|बैक\s*फॉर्म|बैक\s*देना|\bबैक\b/.test(p))
+    return org ? `${org} Back Paper Submission` : "Back Paper Submission Form";
   if (/farewell|फेयरवेल|विदाई/.test(p)) return org ? `${org} Farewell Registration` : "College Farewell Registration";
   if (/fest|festival|cultural|annual day|utsav|उत्सव|फेस्ट/.test(p)) return org ? `${org} Fest Registration` : "College Fest Registration";
   if (/hackathon|tech|coding|quiz|competition|प्रतियोगिता/.test(p)) return org ? `${org} Event Registration` : "Tech Event Registration";
@@ -223,21 +263,37 @@ export function generateFormFromPrompt(prompt: string): { form: FormDef; notes: 
   const has = (...words: string[]) => words.some((w) => p.includes(w));
 
   const title = inferTitle(prompt);
-  const isFarewellOrCollege = /farewell|फेयरवेल|विदाई|college|कॉलेज|university|यूनिवर्सिटी|fest|फेस्ट|hackathon/.test(p);
+  const isBackPaper = /back\s*paper|re-?exam|supplementary|backlog|reappear|carry\s*over|बैक\s*पेपर|बैक\s*सबमिशन|बैक\s*फॉर्म|बैक\s*देना|\bबैक\b/i.test(p);
+  const isFarewellOrCollege = /farewell|फेयरवेल|विदाई|college|कॉलेज|university|यूनिवर्सिटी|fest|फेस्ट|hackathon/i.test(p) || isBackPaper;
 
   // Core identity fields
-  fields.push(field(has("student", "bachch", "बच्च") ? "Student name" : "Full name", "text"));
+  fields.push(field(has("student", "bachch", "बच्च", "स्टूडेंट") ? "Student name" : "Full name", "text"));
+  if (isBackPaper) {
+    fields.push(field("Roll number / University ID", "text", true, { placeholder: "e.g. 2201040012" }));
+  }
   if (has("parent", "guardian", "माता", "पिता", "अभिभावक")) fields.push(field("Parent / guardian name", "text", false));
   if (has("email", "mail", "ईमेल") || !has("feedback")) fields.push(field("Email address", "email", has("email", "mail", "ईमेल")));
   fields.push(field(has("parent", "अभिभावक") ? "Parent mobile number" : "Mobile number", "phone", true, { help: "10-digit Indian mobile number" }));
 
   if (isFarewellOrCollege) {
     fields.push(field("Course / department", "text", true, { placeholder: "e.g. B.Tech CSE, BBA, BCA" }));
-    fields.push(field("Year / semester", "dropdown", true, { options: ["1st Year", "2nd Year", "3rd Year", "4th Year", "Final Year"] }));
+    fields.push(field(isBackPaper ? "Semester" : "Year / semester", "dropdown", true, {
+      options: isBackPaper
+        ? ["Sem 1", "Sem 2", "Sem 3", "Sem 4", "Sem 5", "Sem 6", "Sem 7", "Sem 8"]
+        : ["1st Year", "2nd Year", "3rd Year", "4th Year", "Final Year"],
+    }));
   }
 
   if (has("class", "standard", "grade", "कक्षा")) fields.push(field("Class", "dropdown", true, { options: ["Class 6", "Class 7", "Class 8", "Class 9", "Class 10", "Class 11", "Class 12", "Dropper"] }));
-  if (has("course", "subject", "subjects", "विषय", "कोर्स")) fields.push(field("Subjects / course", "checkboxes", true, { options: ["Maths", "Science", "English", "Social Science", "Hindi", "Computer Science"] }));
+  if (isBackPaper) {
+    fields.push(field("Back paper subjects", "checkboxes", true, {
+      options: ["Engineering Mathematics", "Applied Physics", "Programming / DSA", "DBMS", "Operating Systems", "Computer Networks"],
+      help: "Select all subjects for back-paper submission.",
+    }));
+    fields.push(field("Additional subject codes / notes", "text", false, { placeholder: "Optional: specify exact subject code(s)" }));
+  } else if (has("course", "subject", "subjects", "विषय", "कोर्स", "सब्जेक्ट")) {
+    fields.push(field("Subjects / course", "checkboxes", true, { options: ["Maths", "Science", "English", "Social Science", "Hindi", "Computer Science"] }));
+  }
   if (has("batch", "timing", "slot", "बैच")) fields.push(field("Preferred batch", "radio", true, { options: ["Morning", "Afternoon", "Evening"] }));
   if (has("school", "स्कूल") && !isFarewellOrCollege) fields.push(field("School / college name", "text", false));
   if (has("date of birth", "dob", "birth", "जन्म")) fields.push(field("Date of birth", "date"));
@@ -254,8 +310,9 @@ export function generateFormFromPrompt(prompt: string): { form: FormDef; notes: 
   if (has("quantity", "seats", "tickets", "members", "सीट")) fields.push(field("Number of seats / quantity", "number"));
   if (has("hear about", "source", "reference")) fields.push(field("How did you hear about us?", "dropdown", false, { options: ["Google", "Instagram", "Friend / family", "WhatsApp", "Other"] }));
 
-  // Tiered pricing vs flat fee
+  // Tiered pricing vs per-item pricing vs flat fee
   const tiers = extractTieredPricing(prompt);
+  const perItem = !tiers.length ? extractPerItemPricing(prompt) : null;
   if (tiers.length >= 2) {
     const optionPrices = Object.fromEntries(tiers.map((t) => [t.label, t.price]));
     const passField = field("Registration package", "radio", true, {
@@ -280,6 +337,19 @@ export function generateFormFromPrompt(prompt: string): { form: FormDef; notes: 
       help: "Calculated from your selected package via Razorpay (simulated locally).",
     }));
     notes.push(`Added tiered pricing (${tiers.map((t) => t.label).join(" / ")}) linked to Razorpay checkout.`);
+  } else if (perItem) {
+    let linkedChoice = fields.find((f) => f.type === "checkboxes");
+    if (!linkedChoice) {
+      const label = perItem.unit === "subject" || perItem.unit === "paper" ? "Subjects / papers" : `Select ${perItem.unit}s`;
+      linkedChoice = field(label, "checkboxes", true, { options: ["Option 1", "Option 2", "Option 3"] });
+      fields.push(linkedChoice);
+    }
+    fields.push(field(isBackPaper ? "Back paper fee" : "Registration fee", "payment", true, {
+      amount: perItem.price,
+      priceFieldId: linkedChoice.id,
+      help: `₹${perItem.price.toLocaleString("en-IN")} per selected ${perItem.unit} via Razorpay (simulated locally).`,
+    }));
+    notes.push(`Added per-${perItem.unit} pricing (₹${perItem.price.toLocaleString("en-IN")} × selected ${perItem.unit}s).`);
   } else {
     const amount = amountFrom(norm);
     if (amount || /\b(payment|pay|fees?|upi|razorpay|ticket price)\b|पेमेंट|शुल्क|फीस/.test(p)) {
@@ -357,7 +427,7 @@ const CONCEPT_PATTERNS: Record<Concept, RegExp> = {
   address: /\b(address|pata|city|location|shahar)\b|पता|शहर/,
   name: /\b(name|naam)\b|नाम/,
   class: /\b(class|standard|grade|kaksha)\b|कक्षा/,
-  subject: /\b(subjects?|vishay)\b|विषय/,
+  subject: /\b(subjects?|vishay)\b|विषय|सब्जेक्ट/,
   fee: /\b(fees?|shulk|payment|pay|amount|registration fee)\b|शुल्क|फीस|भुगतान|पेमेंट/,
   date: /\b(date|tarikh|tareekh|dob|date of birth)\b|तारीख|जन्म/,
   photo: /\b(photo|tasveer|picture|image)\b|तस्वीर|फोटो/,
@@ -370,7 +440,7 @@ const CONCEPT_PATTERNS: Record<Concept, RegExp> = {
   document: /\b(resume|cv|document|upload|certificate|marksheet|dastavej)\b|दस्तावेज़|प्रमाणपत्र/,
   consent: /\b(consent|agree|terms|permission|anumati|sahmati)\b|सहमति|अनुमति/,
   time: /\b(time|samay)\b|समय/,
-  course: /\b(course|pathyakram)\b|कोर्स|पाठ्यक्रम/,
+  course: /\b(course|pathyakram|branch|department|dept|b\.?tech|stream|program)\b|कोर्स|पाठ्यक्रम|ब्रांच|विभाग|बीटेक/,
 };
 
 function conceptsIn(text: string): Set<Concept> {
@@ -428,6 +498,7 @@ function matchFields(fields: FormField[], instruction: string): FormField[] {
 const REMOVE_RE = /\b(remove|delete|hatao|hatado|hata do|hata|nikalo|nikal do|delete karo|remove karo|mitao|mita do)\b|हटा दो|हटाओ|हटा|निकाल दो|निकालो|डिलीट करो|डिलीट|मिटा दो/;
 const ADD_RE = /\b(add|include|jodo|jod do|joddo|add karo|shamil karo|lagao|laga do)\b|जोड़ो|जोड़ दो|जोड़|शामिल करो|लगाओ|लगा दो/;
 const SECTION_RE = /\b(section|group|hissa|wala hissa|sare|saare|sab|all|poora|pura)\b|सेक्शन|हिस्सा|सारे|सब|पूरे|पूरा/;
+const RESTRICTION_RE = /\b(only|exclusively|no other|just for)\b|सिर्फ|केवल|कोई और .*नहीं|ही है/i;
 
 const CHOICE_TYPES: FieldType[] = ["dropdown", "radio", "checkboxes"];
 const CHANGE_RE = /\b(change|badlo|badal do|badlao|change karo|update karo|edit karo)\b|बदलो|बदल दो|बदलाव/;
@@ -477,7 +548,8 @@ export interface ChatEditResult { form: FormDef; reply: string; changed: boolean
 /** Chat editing: supports create-from-chat, tiered pricing, conditional logic, capacity, theme engine, and field edits. */
 export function applyChatEdit(form: FormDef, instruction: string): ChatEditResult {
   const rawText = instruction.trim();
-  const text = normalizeHindiNumbers(rawText);
+  const stripped = rawText.replace(/^(?:tumne\s+(?:ye\s+)?nahi\s+(?:add|likha|set)\s+kiya\s+(?:ki\s+)?|you\s+(?:didn't|did not|forgot to)\s+(?:add|mention|set)\s+(?:that\s+)?)/i, "").trim();
+  const text = normalizeHindiNumbers(stripped || rawText);
   const lower = text.toLowerCase();
   const blocked = safetyCheck(rawText);
   if (blocked) return { form, reply: blocked, changed: false };
@@ -610,6 +682,93 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       reply: `Updated tiered pricing: ${tiers.map((t) => t.label).join(" / ")}.`,
       changed: true,
       steps: ["Configured tiered registration options", "Linked Razorpay amount to selected tier"],
+    };
+  }
+
+  // 4b. Grounded niche restriction / specialization ("only B.Tech CSE, no other branch" or "only B.Tech")
+  if (RESTRICTION_RE.test(rawText)) {
+    const rag = retrieveNicheContext(rawText, next);
+    const specificEntity = rag.detectedEntities.find((e) => !e.options) ?? rag.detectedEntities[0];
+    if (specificEntity) {
+      const targetFields = matchFields(next.fields, rawText);
+      const branchField = targetFields[0] ?? next.fields.find((f) => /branch|course|department|stream|exam/i.test(f.label));
+      if (specificEntity.options && specificEntity.options.length >= 2) {
+        if (branchField) {
+          branchField.label = `${specificEntity.canonical} branch`;
+          branchField.type = "dropdown";
+          branchField.options = specificEntity.options;
+        } else {
+          next.fields.splice(Math.min(3, next.fields.length), 0, field(`${specificEntity.canonical} branch`, "dropdown", true, { options: specificEntity.options }));
+        }
+        touch();
+        return {
+          form: next,
+          reply: `Updated branch options for ${specificEntity.canonical} (${specificEntity.options.join(", ")}).`,
+          changed: true,
+          steps: [`Matched ${specificEntity.canonical} niche pack`, `Set ${specificEntity.options.length} verified branch options`],
+        };
+      }
+      // Single-value restriction (e.g. "only B.Tech CSE"): remove redundant selector and pin scope on header
+      if (branchField && !branchField.optionPrices) {
+        const removedId = branchField.id;
+        next.fields = next.fields
+          .filter((f) => f.id !== removedId)
+          .map((f) => (f.condition?.fieldId === removedId ? { ...f, condition: undefined } : f));
+      }
+      next.style = {
+        ...(next.style ?? { template: "classic", surface: "paper", font: "sans", radius: "rounded", header: "bar" }),
+        badge: specificEntity.canonical,
+      };
+      if (!next.description.toLowerCase().includes(specificEntity.canonical.toLowerCase())) {
+        next.description = next.description
+          ? `${next.description.replace(/\s+$/, "")} (${specificEntity.canonical} only)`
+          : `For ${specificEntity.canonical} only.`;
+      }
+      touch();
+      return {
+        form: next,
+        reply: `${branchField ? `Removed “${branchField.label}” selector and locked` : "Locked"} form scope to ${specificEntity.canonical}.`,
+        changed: true,
+        steps: [
+          `Detected single-program scope: ${specificEntity.canonical}`,
+          branchField ? `Removed redundant ${branchField.label} field` : "Updated form badge & description",
+        ],
+      };
+    }
+  }
+
+  // 4c. Per-item / per-subject pricing ("har ek subject do hazar rupaye ka hai", "₹2000 per subject")
+  const perItem = extractPerItemPricing(stripped || rawText);
+  if (perItem) {
+    let targetField = next.fields.find((f) => f.type === "checkboxes" && (!perItem.unit || /subject|paper|course|item/i.test(f.label) || perItem.unit === "item"))
+      ?? next.fields.find((f) => f.type === "checkboxes")
+      ?? next.fields.find((f) => f.type === "number");
+    if (!targetField) {
+      const label = perItem.unit === "subject" || perItem.unit === "paper" ? "Back paper subjects" : `Selected ${perItem.unit}s`;
+      targetField = field(label, "checkboxes", true, { options: ["Option 1", "Option 2", "Option 3"] });
+      const payIdx = next.fields.findIndex((f) => f.type === "payment");
+      next.fields.splice(payIdx >= 0 ? payIdx : next.fields.length, 0, targetField);
+    }
+    delete targetField.optionPrices;
+    let pay = next.fields.find((f) => f.type === "payment");
+    const help = `₹${perItem.price.toLocaleString("en-IN")} per selected ${perItem.unit} via Razorpay (simulated locally).`;
+    if (!pay) {
+      pay = field("Registration fee", "payment", true, { amount: perItem.price, priceFieldId: targetField.id, help });
+      next.fields.push(pay);
+    } else {
+      pay.amount = perItem.price;
+      pay.priceFieldId = targetField.id;
+      pay.help = help;
+    }
+    touch();
+    return {
+      form: next,
+      reply: `Linked “${pay.label}” to ₹${perItem.price.toLocaleString("en-IN")} per selected ${perItem.unit} (${targetField.label}).`,
+      changed: true,
+      steps: [
+        `Set per-${perItem.unit} fee to ₹${perItem.price.toLocaleString("en-IN")}`,
+        `Linked checkout total to ${targetField.label} selection count`,
+      ],
     };
   }
 

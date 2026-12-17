@@ -112,6 +112,22 @@ describe("registration and delivery", () => {
     expect(withHoodie.response?.answers[size.id]).toBe("L");
   });
 
+  it("charges per-selected-subject fee multiplied by checked subjects", () => {
+    const state = seedState();
+    const { form } = generateFormFromPrompt("back paper submission form, 2000 per subject");
+    const subj = form.fields.find((f) => f.type === "checkboxes")!;
+    const name = form.fields[0];
+    const roll = form.fields[1];
+    const phone = form.fields.find((f) => f.type === "phone")!;
+    const entry = recordEntry(
+      state,
+      form,
+      { [name.id]: "Karan", [roll.id]: "22010401", [phone.id]: "9876543210", [subj.id]: `${subj.options![0]}, ${subj.options![1]}, ${subj.options![2]}` },
+      { outcome: "paid", method: "UPI" }
+    );
+    expect(entry.next.payments[0].amount).toBe(6000);
+  });
+
   it("rejects real webhooks without a configured secret", async () => {
     vi.stubEnv("PAYMENT_MODE", "razorpay");
     vi.stubEnv("RAZORPAY_WEBHOOK_SECRET", "");

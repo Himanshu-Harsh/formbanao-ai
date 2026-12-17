@@ -25,9 +25,9 @@ export default function SettingsView({ form, oauth, oauthBusy, onDisconnectGoogl
   const cards = [
     {
       title: "AI agent",
-      mode: "English / Hinglish",
-      body: "Create and edit in English or Hinglish. Chat labels show whether Gemini or the local parser handled each request.",
-      status: "Gemini-ready, local fallback",
+      mode: "Gemini → OpenRouter → Local",
+      body: "Create and edit in English, Hinglish or Hindi. Full schema, constraints, and chat history stay preserved across provider fallbacks.",
+      status: "Context-preserving fallback chain",
     },
     {
       title: "Razorpay payments",
