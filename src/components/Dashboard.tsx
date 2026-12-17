@@ -4,6 +4,7 @@ import { ArrowUpRight, BriefcaseBusiness, CalendarDays, Copy, Ellipsis, FileText
 import { AppState, FormDef, uid } from "@/lib/types";
 import { TEMPLATES } from "@/lib/store";
 import { remaining } from "@/lib/intake";
+import VoiceMicButton from "./VoiceMicButton";
 
 interface Props {
   query: string;
@@ -47,8 +48,17 @@ export default function Dashboard({ state, open, update, toast, busy, generate, 
         <form className="composer" onSubmit={e => { e.preventDefault(); if (!busy && prompt.trim()) generate(prompt); }}>
           <textarea id="prompt" rows={2} aria-label="Describe your form" placeholder="Workshop ke liye registration form banao with a ₹500 fee…" value={prompt} onChange={e => setPrompt(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit(); }}/>
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-xs text-slate2"><Languages size={17}/> English / Hinglish</span>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="flex items-center gap-2 text-xs text-slate2"><Languages size={17}/> English / Hinglish / हिन्दी</span>
+              <VoiceMicButton
+                value={prompt}
+                onChange={setPrompt}
+                onAutoSend={(text) => { if (!busy && text.trim()) generate(text); }}
+                onError={toast}
+                disabled={busy}
+              />
+            </div>
             <button className="generate" disabled={busy} onClick={() => { if (!prompt.trim()) { document.getElementById("prompt")?.focus(); toast("Describe your form or choose a template below."); } }}>
               <Sparkles size={17} />{busy ? "Creating…" : "Generate form"}
             </button>

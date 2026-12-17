@@ -282,7 +282,7 @@ export default function Home() {
       {form && <>
         {view === "builder" && <Builder form={form} seats={remaining(form, formResponses)} replaceForm={replaceForm}
           busy={chatBusy} chat={chat} chatLog={chatLog} setChat={setChat} clarify={pendingClarify} sendChat={sendChat}
-          aiActivity={aiActivity}
+          aiActivity={aiActivity} toast={toast}
           answers={answers} answer={(id, value) => setAnswers(a => ({...a, [id]:value}))}/>}
 
         {view === "respond" && <Intake key={form.id} form={form} state={state} refresh={setState} navigate={setView}/>}
