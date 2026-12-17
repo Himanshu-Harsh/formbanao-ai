@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T17:31:45Z",
+  "title": "Design System: FormBanao AI",
+  "extensions": {
+    "shadows": [
+      {
+        "name": "soft",
+        "value": "0 2px 4px rgba(44,35,26,.035)",
+        "purpose": "Work surfaces"
+      }
+    ],
+    "motion": [
+      {
+        "name": "view",
+        "value": "220ms",
+        "purpose": "Workspace navigation"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "drawer",
+        "value": "980px"
+      },
+      {
+        "name": "stack",
+        "value": "750px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Generate form",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Create a draft from the prompt.",
+      "html": "<button class=\"generate\">Generate form</button>",
+      "css": ".generate {background:#c33e0b;color:white;border:0;border-radius:10px;padding:0 16px;min-height:42px;font:650 14px \"DM Sans Variable\",sans-serif}.generate:hover{background:#24231f}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Paper and pencil",
+    "overview": "A warm paper-and-pencil workspace for coaching teams and event organisers. The dashboard invites people to describe a form. Once they start working, questions, payment references and registration status take priority.",
+    "keyCharacteristics": [
+      "Warm prompt surface",
+      "Quiet tables",
+      "Visible form context"
+    ],
+    "rules": [],
+    "dos": [
+      "Keep the current form and the consequences of submitting visible."
+    ],
+    "donts": [
+      "Keep decorative artwork out of the payment and response tables."
+    ]
+  }
+}

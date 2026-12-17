@@ -1,6 +1,6 @@
 import { AppState, FormDef, FormField, uid } from "./types";
 
-const KEY = "formbanao-ai-state-v1";
+export const KEY = "formbanao-ai-state-v1";
 const f = (label: string, type: FormField["type"], required = true, extra: Partial<FormField> = {}): FormField =>
   ({ id: uid("f"), label, type, required, ...extra });
 
@@ -19,7 +19,7 @@ export function seedState(): AppState {
   const admission: FormDef = {
     id: "form_demo_admission", slug: "coaching-admission-demo", demo: true,
     title: "Coaching Admission Enquiry (Demo)",
-    description: "Demo form — describe your own form above to replace it.",
+    description: "Tell us about the student and choose a preferred batch.",
     status: "published", theme: "#6655D9", version: 1, createdAt: now, updatedAt: now, destination: "sheets+dashboard",
     sheet: { spreadsheetId: "mock_local_admission", title: "Coaching Admission Enquiry (Demo) — Responses", mode: "mock", connectedAt: now, lastSyncedAt: now, tabs: ["Responses", "Summary", "Charts", "Payments", "Settings"] },
     fields: [
@@ -68,13 +68,16 @@ export function seedState(): AppState {
 
 export function loadState(): AppState {
   if (typeof window === "undefined") return seedState();
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) { const s = JSON.parse(raw) as AppState; s.forms.forEach((x) => { x.destination ??= "sheets+dashboard"; }); return s; }
-  } catch { /* fall through to seed */ }
-  const seed = seedState();
-  localStorage.setItem(KEY, JSON.stringify(seed));
-  return seed;
+  const raw = localStorage.getItem(KEY);
+  if (raw === null) {
+    const seed = seedState();
+    saveState(seed);
+    return seed;
+  }
+  const state = JSON.parse(raw) as AppState;
+  if (![state.forms, state.responses, state.payments, state.syncJobs].every(Array.isArray)) throw Error("Invalid workspace");
+  state.forms.forEach(form => { form.destination ??= "sheets+dashboard"; });
+  return state;
 }
 
 export function saveState(state: AppState) {

@@ -2,10 +2,12 @@
 import { useMemo, useState } from "react";
 import { AppState, Destination, FormDef, RESPONSE_STATUSES, ResponseStatus, uid } from "@/lib/types";
 import { download, parseDelimited, paymentRows, pivot, responseRows, summarise, toCSV, toTSV } from "@/lib/sheets";
+import { createSheet, deliver } from "@/lib/intake";
 import { formatINR } from "@/lib/payments";
 
 interface Props {
   state: AppState;
+  refresh: (state: AppState) => void;
   form: FormDef;
   update: (fn: (s: AppState) => AppState) => void;
   toast: (msg: string) => void;
@@ -14,12 +16,13 @@ interface Props {
 const TABS = ["Responses", "Summary", "Charts", "Payments", "Settings"] as const;
 
 /** Google Sheets as a second workspace (simulated locally, real-API ready). */
-export default function SheetsWorkspace({ state, form, update, toast }: Props) {
+export default function SheetsWorkspace({ state, form, update, toast, refresh }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Responses");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [sortAsc, setSortAsc] = useState(false);
   const [importText, setImportText] = useState("");
+  const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState("");
 
   const responses = useMemo(() => {
@@ -32,7 +35,7 @@ export default function SheetsWorkspace({ state, form, update, toast }: Props) {
   const payments = state.payments.filter((p) => p.formId === form.id);
   const summary = summarise(form, state.responses.filter((r) => r.formId === form.id), payments);
   const choiceFields = form.fields.filter((f) => ["dropdown", "radio", "checkboxes", "yesno"].includes(f.type));
-  const jobs = state.syncJobs.filter((j) => j.formId === form.id).slice(0, 12);
+  const jobs = state.syncJobs.filter((j) => j.formId === form.id);
   const visibleFields = form.fields.filter((f) => f.type !== "payment");
 
   const setResponse = (id: string, patch: Partial<{ status: ResponseStatus; notes: string }>) =>
@@ -47,6 +50,8 @@ export default function SheetsWorkspace({ state, form, update, toast }: Props) {
     const rows = parseDelimited(importText);
     if (rows.length < 2) return toast("Paste a header row plus at least one data row (CSV or TSV).");
     const header = rows[0].map((h) => h.toLowerCase());
+    if (!visibleFields.some(f => header.includes(f.label.toLowerCase()))) return toast("No matching field names. Copy the header row from the CSV export.");
+    if (rows.some(r => r.length !== header.length)) return toast("Column counts differ. Check your pasted rows.");
     const added = rows.slice(1).map((row) => {
       const answers: Record<string, string> = {};
       visibleFields.forEach((f) => {
@@ -60,38 +65,32 @@ export default function SheetsWorkspace({ state, form, update, toast }: Props) {
     toast(`Imported ${added.length} response(s) from pasted sheet data.`);
   };
 
-  const retryJob = (jobId: string) =>
-    update((s) => ({ ...s, syncJobs: s.syncJobs.map((j) => j.id === jobId ? { ...j, status: "synced", attempts: j.attempts + 1, message: "Retry succeeded — row appended (simulated)." } : j) }));
-
   const connectSheet = async () => {
+    setBusy(true);
     try {
-      const res = await fetch("/api/sheets/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ form }) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Could not create sheet");
-      update((s) => ({ ...s, forms: s.forms.map((x) => x.id === form.id ? { ...x, sheet: {
-        spreadsheetId: data.spreadsheetId, title: data.title ?? `${form.title} — FormBanao Responses`,
-        url: data.url, mode: data.mode === "google" ? "google" : "mock",
-        connectedAt: new Date().toISOString(), lastSyncedAt: new Date().toISOString(), tabs: data.tabs ?? ["Responses", "Summary", "Charts", "Payments", "Settings"],
-      } } : x) }));
-      toast(data.simulated ? "Linked sheet created in local mock mode (not a real Google Sheet)." : "Google Sheet created and linked.");
-    } catch (e) { toast(e instanceof Error ? e.message : "Sheet connect failed"); }
+      const sheet = await createSheet(form);
+      update(s => ({ ...s, forms: s.forms.map(x => x.id === form.id ? { ...x, sheet } : x) }));
+      toast(sheet.mode === "mock" ? "Local sheet preview created." : "Google Sheet linked.");
+    } catch { toast("Could not link a sheet. Check Google access in Settings."); }
+    finally { setBusy(false); }
   };
 
-  const maxPivot = Math.max(1, ...choiceFields.flatMap((f) => pivot(form, responses, f.id).map((p) => p.count)));
+  const all = state.responses.filter(r => r.formId === form.id);
+  const maxPivot = Math.max(1, ...choiceFields.flatMap(f => pivot(form, all, f.id).map(p => p.count)));
 
   return (
     <section aria-label="Google Sheets workspace" className="space-y-4">
       <div className="card p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-extrabold">Linked Google Sheet <span className="text-sm font-semibold text-slate2">(primary destination)</span></h2>
+            <h2 className="text-xl font-extrabold">{form.title}</h2>
             <p className="text-sm text-slate2">
               {form.sheet
                 ? <>{form.sheet.title} · {form.sheet.mode === "mock"
-                    ? <span className="chip bg-amber-100 text-amber-800">LOCAL MOCK — not a real Google Sheet yet</span>
+                    ? <span className="chip bg-amber-100 text-amber-800">Local preview</span>
                     : <span className="chip bg-green-100 text-green-800">Connected to Google Sheets</span>}
                     {form.sheet.lastSyncedAt && <> · last synced {new Date(form.sheet.lastSyncedAt).toLocaleTimeString("en-IN")}</>}</>
-                : "No sheet linked yet. Connect one and every submission will append a row in real time."}
+                : "No sheet linked. Your responses are available locally."}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <label className="text-sm font-semibold" htmlFor="destination">Destination</label>
@@ -103,18 +102,18 @@ export default function SheetsWorkspace({ state, form, update, toast }: Props) {
               </select>
               {form.sheet?.url
                 ? <a className="btn-primary" href={form.sheet.url} target="_blank" rel="noreferrer">Open Google Sheet</a>
-                : <button className="btn-primary" onClick={connectSheet}>{form.sheet ? "Reconnect sheet" : "Create / link Google Sheet"}</button>}
+                : <button className="btn-primary" disabled={busy} onClick={connectSheet}>{form.sheet ? "Reconnect sheet" : "Create / link Google Sheet"}</button>}
             </div>
-            <p className="help">Preview below mirrors the linked sheet (mock transport locally). Real mode creates the spreadsheet with tabs, frozen/filtered/protected headers, formats, validation, formulas and named ranges via the Sheets API.</p>
+            <p className="help">This grid shows local data. Check the sync log for confirmed appends. Changes to notes, statuses and refunds stay here.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button className="btn-ghost" onClick={() => copy("Responses TSV", toTSV(responseRows(form, responses)))}>Copy TSV</button>
             <button className="btn-ghost" onClick={() => download(`${form.slug}-responses.csv`, toCSV(responseRows(form, responses)))}>Download CSV</button>
           </div>
         </div>
-        <div className="mt-4 flex gap-1 overflow-x-auto pb-1" role="tablist" aria-label="Sheet tabs">
+        <div className="mt-4 flex gap-1 overflow-x-auto pb-1" role="group" aria-label="Sheet tabs">
           {TABS.map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+            <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}
               className={`btn whitespace-nowrap border ${tab === t ? "bg-navy text-white border-navy" : "bg-lavender border-bordergrey"}`}>{t}</button>
           ))}
         </div>
@@ -249,9 +248,7 @@ export default function SheetsWorkspace({ state, form, update, toast }: Props) {
       {tab === "Settings" && (
         <div className="card p-4 sm:p-5 space-y-3 text-sm">
           <h3 className="font-extrabold text-lg">Settings / Instructions</h3>
-          <p><strong>Mode:</strong> SHEETS_MODE=simulate — every response/payment creates a sync job below and appends to this local workbook instantly.</p>
-          <p><strong>Real mode:</strong> set SHEETS_MODE=google and configure Google OAuth env vars (see README). The adapter creates a spreadsheet with Responses, Summary, Charts data, Payments and Settings tabs; appends rows with USER_ENTERED/RAW appropriately; and batch-updates freeze panes, filters, conditional formatting, status data-validation, named ranges, protected header row and charts.</p>
-          <p><strong>Protected range:</strong> header row is treated as protected — edit Status/Notes only.</p>
+          <p>Linked destination — {form.sheet?.mode === "google" ? "Google Sheets" : "local preview"}. The preview includes all local responses, even if a sync failed.</p>
           <p><strong>Data validation:</strong> Status column only accepts {RESPONSE_STATUSES.join(", ")}.</p>
           {copied && <p className="text-green-700 font-semibold">Copied: {copied}</p>}
         </div>
@@ -266,7 +263,11 @@ export default function SheetsWorkspace({ state, form, update, toast }: Props) {
               <span className={`chip ${j.status === "synced" ? "bg-green-100 text-green-800" : j.status === "failed" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{j.status}</span>
               <span className="font-semibold capitalize">{j.kind}</span>
               <span className="text-slate2">{j.message} · attempts {j.attempts} · {new Date(j.createdAt).toLocaleTimeString("en-IN")}</span>
-              {j.status === "failed" && <button className="btn-ghost !min-h-[40px]" onClick={() => retryJob(j.id)}>Retry</button>}
+              {j.status !== "synced" && j.recordId && <button className="btn-ghost" disabled={busy} onClick={async () => {
+                if (!confirm("Check the sheet first. Retrying can add a duplicate row. Continue?")) return;
+                setBusy(true);
+                try { await deliver(j, refresh); } catch { toast("Could not update sync history."); } finally { setBusy(false); }
+              }}>Retry</button>}
             </li>
           ))}
         </ul>

@@ -9,11 +9,13 @@ import crypto from "crypto";
 export async function POST(req: NextRequest) {
   const raw = await req.text();
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  if ((process.env.PAYMENT_MODE ?? "simulate") === "razorpay" && secret) {
+  if ((process.env.PAYMENT_MODE ?? "simulate") === "razorpay") {
+    if (!secret) return NextResponse.json({ error: "Webhook not configured" }, { status: 503 });
     const signature = req.headers.get("x-razorpay-signature") ?? "";
     const expected = crypto.createHmac("sha256", secret).update(raw).digest("hex");
-    if (signature !== expected) return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
+    if (!/^[a-f0-9]{64}$/.test(signature) || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
-  const event = JSON.parse(raw || "{}");
-  return NextResponse.json({ received: true, event: event.event ?? "simulated", simulated: (process.env.PAYMENT_MODE ?? "simulate") !== "razorpay" });
+  let event;
+  try { event = JSON.parse(raw || "{}"); } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
+  return NextResponse.json({ received: true, event: event?.event ?? "simulated", simulated: (process.env.PAYMENT_MODE ?? "simulate") !== "razorpay" });
 }

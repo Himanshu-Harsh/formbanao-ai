@@ -64,18 +64,35 @@ export function pivot(form: FormDef, responses: FormResponse[], fieldId: string)
   return [...counts.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
 }
 
-export function toCSV(rows: string[][]): string {
-  return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
-}
-export function toTSV(rows: string[][]): string {
-  return rows.map((r) => r.join("\t")).join("\n");
+function delimited(rows: string[][], separator: string): string {
+  return rows.map(row => row.map(value => {
+    const text = /^\s*[=+@-]/.test(value) ? "'" + value : value;
+    return separator === "," || /["\n\r\t]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  }).join(separator)).join("\n");
 }
 
-/** Parse pasted CSV/TSV (import questions or responses). */
+export const toCSV = (rows: string[][]) => delimited(rows, ",");
+export const toTSV = (rows: string[][]) => delimited(rows, "\t");
+
 export function parseDelimited(text: string): string[][] {
-  const delim = text.includes("\t") ? "\t" : ",";
-  return text.trim().split(/\r?\n/).filter(Boolean).map((line) =>
-    line.split(delim).map((c) => c.trim().replace(/^"|"$/g, "").replace(/""/g, '"')));
+  const delim = text.split(/\r?\n/, 1)[0].includes("\t") ? "\t" : ",";
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", quoted = false;
+  for (let i = 0; i <= text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      if (quoted && text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = !quoted;
+    } else if (!quoted && (char === delim || char === "\n" || char === undefined)) {
+      row.push(cell.trim());
+      cell = "";
+      if (char !== delim) {
+        if (row.some(Boolean)) rows.push(row);
+        row = [];
+      }
+    } else cell += char;
+  }
+  return quoted ? [] : rows;
 }
 
 export function makeSyncJob(formId: string, kind: SyncJob["kind"], ok = true): SyncJob {
