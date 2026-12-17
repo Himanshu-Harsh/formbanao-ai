@@ -41,6 +41,21 @@ export const EDUCATION_BOARDS = ["CBSE", "ICSE", "State Board", "IB / Cambridge"
 
 export const NICHE_PACKS: NichePack[] = [
   {
+    id: "college-back-paper",
+    title: "College Back Paper, Re-exam & Supplementary Exam Forms",
+    triggers: /back\s*paper|re-?exam|supplementary|backlog|reappear|carry\s*over|बैक\s*पेपर|बैक\s*सबमिशन|बैक\s*फॉर्म|बैक/i,
+    recommendedFields: [
+      { label: "Student name", type: "text" },
+      { label: "Roll number / University ID", type: "text" },
+      { label: "Mobile number", type: "phone" },
+      { label: "Semester", type: "dropdown", options: ["Sem 1", "Sem 2", "Sem 3", "Sem 4", "Sem 5", "Sem 6", "Sem 7", "Sem 8"] },
+      { label: "Back paper subjects", type: "checkboxes", options: ["Engineering Mathematics", "Applied Physics", "Programming / DSA", "DBMS", "Operating Systems", "Computer Networks"] },
+      { label: "Back paper fee", type: "payment" },
+    ],
+    entities: {},
+    guidance: "Back-paper / re-exam forms charge a per-subject fee: set priceFieldId on the payment field to the checkboxes subject field and set amount to the per-subject INR fee.",
+  },
+  {
     id: "college-events-btech",
     title: "Indian College Events, Farewells & B.Tech Programs",
     triggers: /farewell|fest|hackathon|college|university|campus|b\.?tech|branch|semester|hoodie|फेयरवेल|फेस्ट|कॉलेज|यूनिवर्सिटी|बीटेक|ब्रांच|कंप्यूटर साइंस|हुडी/i,

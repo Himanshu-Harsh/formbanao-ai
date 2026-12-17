@@ -63,9 +63,9 @@ export default function FieldInspector({ form, field, seats, replaceForm, select
           onBlur={() => change({ options: [...new Set(field.options?.map(o => o.trim()).filter(Boolean))] })}/></label>}
       {field.type === "payment" && <>
         <label>Base / minimum amount (₹)<input type="number" min={1} className="input" value={field.amount ?? ""} onChange={e => change({ amount: e.target.value === "" ? undefined : Number(e.target.value) })}/></label>
-        <label>Tiered price field<select className="input" value={field.priceFieldId ?? ""} onChange={e => change({ priceFieldId: e.target.value || undefined })}>
+        <label>Linked price / count field<select className="input" value={field.priceFieldId ?? ""} onChange={e => change({ priceFieldId: e.target.value || undefined })}>
           <option value="">Fixed amount</option>
-          {fields.filter(f => f.optionPrices && Object.keys(f.optionPrices).length).map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+          {fields.filter(f => ["radio", "dropdown", "checkboxes", "number"].includes(f.type)).map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
         </select></label>
       </>}
       {field.optionPrices && Object.keys(field.optionPrices).length > 0 && (

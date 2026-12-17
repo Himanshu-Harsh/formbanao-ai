@@ -229,4 +229,28 @@ describe("Hindi spoken numbers, tiered pricing, create-in-chat & theme engine", 
     expect(cseOnly.form.style?.badge).toBe("B.Tech CSE");
     expect(validateFormSchema(cseOnly.form)).toEqual([]);
   });
+
+  it("builds back-paper submission form with ₹2,000 per selected subject and handles 'har ek subject do hazar'", () => {
+    const backPaperPrompt = "तो एक बैक सबमिशन फॉर्म बनाना है जिसको स्टूडेंट्स को शेयर करना है जिसमें वो अपनी सारी डिटेल डाल पाएं बैक पेपर के सबमिशन के लिए और एक सब्जेक्ट का चार्ज होगा 2,000 रुपए तो स्टूडेंट्स जितने भी सब्जेक्ट चाहें वो सेलेक्ट कर सकते हैं जिसके लिए वो बैक देना चाहें और सारी डिटेल्स डाल दें";
+    const { form } = generateFormFromPrompt(backPaperPrompt);
+    expect(form.title).toContain("Back Paper Submission");
+    const subj = form.fields.find((f) => f.type === "checkboxes")!;
+    const pay = form.fields.find((f) => f.type === "payment")!;
+    expect(pay.amount).toBe(2000);
+    expect(pay.priceFieldId).toBe(subj.id);
+    expect(resolvePaymentAmount(form, { [subj.id]: subj.options![0] })).toBe(2000);
+    expect(resolvePaymentAmount(form, { [subj.id]: `${subj.options![0]}, ${subj.options![1]}` })).toBe(4000);
+    expect(resolvePaymentAmount(form, { [subj.id]: `${subj.options![0]}, ${subj.options![1]}, ${subj.options![2]}` })).toBe(6000);
+    expect(validateFormSchema(form)).toEqual([]);
+
+    // Corrective follow-up from screenshot: "Tumne ye nahi add kiya ki har ek subject do hazar rupaye ka hai"
+    const base = generateFormFromPrompt("make a form with student name, email, mobile, subjects and ₹2000 fee").form;
+    const baseSubj = base.fields.find((f) => f.type === "checkboxes")!;
+    const fixed = applyChatEdit(base, "Tumne ye nahi add kiya ki har ek subject do hazar rupaye ka hai");
+    expect(fixed.changed).toBe(true);
+    const fixedPay = fixed.form.fields.find((f) => f.type === "payment")!;
+    expect(fixedPay.amount).toBe(2000);
+    expect(fixedPay.priceFieldId).toBe(baseSubj.id);
+    expect(resolvePaymentAmount(fixed.form, { [baseSubj.id]: "Maths, Science" })).toBe(4000);
+  });
 });

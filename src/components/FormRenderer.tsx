@@ -106,19 +106,31 @@ export default function FormRenderer({
                     onChange={(e) => onChange(f.id, e.target.checked ? "Yes" : "")} />
                   <span className="text-sm">Yes, I agree.</span>
                 </label>
-              ) : f.type === "payment" ? (
-                <div className="ft-soft-box rounded-xl border-2 border-dashed px-4 py-3 flex flex-wrap items-center justify-between gap-2" style={{ borderColor: form.theme }}>
-                  <div>
-                    <span className="font-semibold text-base">{formatINR(liveFee)}</span>
-                    {f.priceFieldId && (
-                      <span className="block text-xs ft-muted">
-                        {answers[f.priceFieldId] ? `Selected: ${answers[f.priceFieldId]}` : "Updates automatically with package choice"}
-                      </span>
-                    )}
+              ) : f.type === "payment" ? (() => {
+                const pricingField = f.priceFieldId ? visible.find((p) => p.id === f.priceFieldId) : undefined;
+                const rawSelected = pricingField ? (answers[pricingField.id] ?? "").trim() : "";
+                const selectedCount = pricingField?.type === "checkboxes" && rawSelected
+                  ? rawSelected.split(",").map((s) => s.trim()).filter(Boolean).length
+                  : 0;
+                const subtext = !pricingField
+                  ? null
+                  : pricingField.optionPrices
+                    ? (rawSelected ? `Selected: ${rawSelected}` : "Updates automatically with package choice")
+                    : pricingField.type === "checkboxes"
+                      ? (selectedCount > 0
+                        ? `${formatINR(f.amount ?? 0)} × ${selectedCount} selected`
+                        : `${formatINR(f.amount ?? 0)} per selection in ${pricingField.label}`)
+                      : (rawSelected ? `${formatINR(f.amount ?? 0)} × ${rawSelected}` : `Multiplied by ${pricingField.label}`);
+                return (
+                  <div className="ft-soft-box rounded-xl border-2 border-dashed px-4 py-3 flex flex-wrap items-center justify-between gap-2" style={{ borderColor: form.theme }}>
+                    <div>
+                      <span className="font-semibold text-base">{formatINR(liveFee)}</span>
+                      {subtext && <span className="block text-xs ft-muted">{subtext}</span>}
+                    </div>
+                    <span className="chip ft-badge">Simulated Razorpay payment</span>
                   </div>
-                  <span className="chip ft-badge">Simulated Razorpay payment</span>
-                </div>
-              ) : (
+                );
+              })() : (
                 <input id={id} {...attrs} aria-required={required} className="input ft-input" disabled={readOnly} value={v}
                   type={f.type === "email" ? "email" : f.type === "phone" ? "tel" : f.type === "number" ? "number" : f.type === "date" ? "date" : f.type === "time" ? "time" : "text"}
                   autoComplete={f.type === "email" ? "email" : f.type === "phone" ? "tel" : f.label === "Full name" ? "name" : undefined}
