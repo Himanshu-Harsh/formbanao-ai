@@ -9,7 +9,7 @@ import { simulateOrder } from "@/lib/payments";
 export async function POST(req: NextRequest) {
   const { amount, receipt } = await req.json().catch(() => ({}));
   const rupees = Number(amount);
-  if (!rupees || rupees <= 0) return NextResponse.json({ error: "amount (INR) must be > 0" }, { status: 400 });
+  if (!Number.isSafeInteger(Math.round(rupees * 100)) || Math.round(rupees * 100) <= 0) return NextResponse.json({ error: "amount (INR) must be > 0" }, { status: 400 });
 
   if ((process.env.PAYMENT_MODE ?? "simulate") !== "razorpay") {
     return NextResponse.json({ ...simulateOrder(rupees), keyId: "rzp_test_simulated_local" });

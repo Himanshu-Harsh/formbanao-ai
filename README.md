@@ -1,7 +1,11 @@
 # FormBanao AI
 
 **Form banao, bas bolke.** India-first AI form builder for coaching institutes and event organisers.
-Describe a form in English or Hinglish; the custom AI agent builds it as a validated JSON schema.
+Describe a form in English or Hinglish, review the fields and publish it in this browser.
+
+**Local pilot.** Form links resolve in the browser profile where they were created. Checkout and refunds are simulated. Only connect a real Google account on a private, single-owner installation. All destinations retain a local copy.
+
+Read the [community research and acceptance checks](docs/research.md), [baseline Ponytail audit](docs/audit.md), [product context](PRODUCT.md) and [interface guide](DESIGN.md).
 
 ## Architecture (two workspaces)
 
@@ -16,10 +20,12 @@ Form ──► (1) Directly integrated Google Sheet   [PRIMARY destination]
    headers are written from the form schema with frozen/filtered/protected header row, column
    widths, number/date/currency formats, conditional formatting, a Status data-validation
    dropdown, named ranges (`Responses_Data`, `Payments_Data`, `StatusRange`), summary formulas
-   and chart/pivot-ready data. Every submission appends a row in real time; Razorpay payment
-   status/order/payment IDs are written with the response row and the Payments tab. Field
-   changes sync the header row only, without destroying existing data. A sync queue with
-   retry/log and an “Open Google Sheet” link/status is shown in the UI.
+   and chart/pivot-ready data. New responses and payment attempts are saved locally first.
+   Real Google links receive append requests for each record. Check the sync log for confirmation.
+   Check for an existing row before retrying an interrupted request to avoid duplicates.
+   The grid shows local records. Imports, later edits, deletions, status changes and refunds stay local.
+   When field order changes or an older link lacks field IDs, reconcile using CSV. The app blocks
+   response appends to unknown column layouts. Existing Google headers do not follow renames.
 2. **FormBanao dashboard.** Responses with search/filter/sort/detail/status/notes/delete,
    analytics, payment ledger and sync status — plus a **formatted .xlsx export** (multiple tabs,
    styled/frozen/filtered headers, widths, date/currency formats, conditional formatting, live
@@ -32,7 +38,7 @@ or **Dashboard only**.
 
 | Area | Local default | Real mode |
 |---|---|---|
-| AI agent | `AI_MODE=local` deterministic English/Hinglish parser | `AI_MODE=gemini`/`openai` structured output into the same schema (`src/app/api/ai/generate`) |
+| AI agent | `AI_MODE=local` deterministic English/Hinglish parser | `AI_MODE=gemini` structured output into the same schema (`src/app/api/ai/generate`) |
 | Razorpay | `PAYMENT_MODE=simulate` local checkout, order/payment IDs, ledger, refunds. **No real money.** | `PAYMENT_MODE=razorpay` server order creation, HMAC signature verification, webhooks |
 | Google Sheets | `SHEETS_MODE=simulate` **local mock transport** + linked-sheet preview. Clearly labelled; **not a real Google Sheet.** | `SHEETS_MODE=google` real Sheets API adapter (`src/lib/googleSheets.ts`) using the Settings → Connect Google Sheets OAuth flow (`/api/sheets/oauth/*`, scope `drive.file`): create spreadsheet, values append/update, batchUpdate formatting/validation/named ranges |
 | Storage | Browser localStorage with labelled DEMO seed data | Move to Postgres/Supabase; schema in `src/lib/types.ts` maps 1:1 to tables |
@@ -55,17 +61,22 @@ npm start          # serve production build
 
 ## Demo flow
 
-1. Dashboard → type a Hinglish instruction (or tap a template) → **Create form with AI agent**.
+1. Enter an English or Hinglish instruction on the dashboard and select **Generate form**, or pick a template to create a draft directly.
 2. AI Builder → chat-edit (“Add parent email”, “Make phone required”, “Change theme to green”),
    manually edit fields/options/conditions, view JSON schema, Undo.
-3. **Publish** → a Google Sheet is linked (local mock) and the respondent link `/f/<slug>` works.
-4. Respondent view → fill the form → simulated Razorpay checkout (UPI/Card/Netbanking/Wallet;
+3. Use **Fields → Capacity** to limit entries or count seats from a number field. Leave the limit blank for unlimited entries. **Publish form** links a sheet unless Dashboard only is selected. **Open local link** opens `/f/<slug>` in the same browser. Pause and resume without changing the URL.
+4. Preview or the local link → fill the form → simulated Razorpay checkout (UPI/Card/Netbanking/Wallet;
    success/failure/cancel) → success screen.
-5. **Linked Google Sheet** tab → preview grid (frozen header, filters, editable Status/Notes),
+5. **Google Sheets** → preview grid (frozen header, filters, editable Status/Notes),
    Summary formula cells, Charts pivots, Payments tab, sync log with retry, CSV/TSV copy,
    import responses from CSV/TSV paste.
-6. **Responses** tab → dashboard stats, detail view, status/notes, **Export formatted .xlsx**, CSV.
-7. **Payments** tab → ledger + simulated refunds. **Settings** → modes, destination, env checklist.
+6. **Responses** → dashboard stats, detail view, status/notes, **Export formatted .xlsx**, CSV.
+7. **Payments** → ledger + simulated refunds. **Settings** → modes, destination, env checklist.
+
+Test submissions and imported records count toward capacity. A refund leaves the registration in place.
+Limits apply to one browser and cannot guarantee inventory under simultaneous writes. Fees apply per submission.
+Respondents can opt in to recovery on reload in the same tab. Files and consent must be re-entered.
+Search Responses by name, notes or payment reference. The ledger links back to matching registrations.
 
 ## Features
 
@@ -105,7 +116,7 @@ Copy `.env.example` to `.env.local` and fill only what you enable. Never commit 
   `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `.env.local`, restart, open
   **Settings → Connect Google Sheets**, approve consent, then set `SHEETS_MODE=google`
   and restart again. The refresh token from consent is stored server-side only in
-  `.data/google-oauth.json` (gitignored, file mode `0600`) for local development.
+  `.data/google-oauth.json` (gitignored, POSIX file mode `0600`) for local development.
   `GOOGLE_REFRESH_TOKEN` in `.env.local` still works as a manual override and takes
   precedence over the stored token. A real test spreadsheet was created and verified on
   2026-12-17 through Harsh's connected Google Sheets account: “FormBanao AI — Test Form
@@ -237,7 +248,7 @@ connect. Publish/verify the OAuth app before public launch.
   `.data/google-oauth.json`, gitignored, mode `0600`), never sent to the browser or
   logged; status/disconnect endpoints expose email/mode only. Production must move
   tokens to encrypted DB/KMS storage. OAuth state uses an httpOnly CSRF cookie.
-- Local demo data lives in your browser (localStorage) and is labelled DEMO; reset it in Settings.
+- Local data lives in browser storage. Erase local workspace in Settings removes your own entries as well as the labelled examples.
 - Before public launch: add auth, a real database, rate limiting/spam protection, DPDP-compliant
   privacy policy/consent, backups, and abuse reporting.
 
@@ -246,7 +257,7 @@ connect. Publish/verify the OAuth app before public launch.
 - Local persistence is per-browser; respondent links work in the same browser only.
 - File uploads store metadata (file name) only in local mode.
 - WhatsApp/email notifications, custom domains, team workspaces and billing plans are roadmap items.
-- Real Google/Razorpay/AI modes are code-ready boundaries but need your accounts, KYC and keys.
+- The checkout UI always simulates payments. Real payment endpoints still require server-owned orders, settlement storage and authentication.
 - Google OAuth is single-account local-dev storage today (one stored refresh token);
   multi-customer production needs per-user/workspace encrypted token storage plus auth.
   Testing-mode refresh tokens expire after 7 days. Linking pre-existing spreadsheets

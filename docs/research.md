@@ -1,0 +1,47 @@
+# FormBanao field notes · 17 December 2026
+
+## Who this is for
+
+A coaching coordinator collecting enquiries from families, an organiser taking registrations for a workshop, and a respondent switching away from a form on a phone. The product already combines an English/Hinglish builder, INR checkout simulation and a spreadsheet view. The question was where those workflows fail in practice.
+
+I searched Reddit for Indian coaching admissions, WhatsApp follow-ups, UPI reconciliation and multi-person RSVPs. I compared those accounts with Google Docs and Drive support threads and Typeform community discussions about missing responses, interruption and shared devices. Quora blocked direct access. I excluded unrelated search snippets and counted cross-posts once. These are qualitative signals from a self-selected sample. They cannot establish frequency, willingness to pay or the impact of a design. The stories below are my interpretation, with observable checks for this browser-local release.
+
+## 1 · Avoid overbooking (high priority)
+
+A [group registration request](https://www.reddit.com/r/GoogleForms/comments/1meqnny) describes a single booking for multiple people against a fixed venue limit. A [second organiser](https://www.reddit.com/r/GoogleForms/comments/1gziz34) hit an unexpected paid add-on. A [craft fair organiser](https://support.google.com/docs/thread/219456582/how-to-limit-the-number-of-respondents-due-to-limited-space-availability-at-the-event-venue?hl=en) has the same physical constraint. A [temporary closure request](https://support.google.com/drive/thread/480044687/how-do-i-temporarily-turn-off-link-to-registration-form?hl=en) calls for a reversible pause.
+
+**Story** As an organiser I can pause intake and set a limit by entry or by a numeric quantity field, so a group cannot book more places than remain.
+
+**Check** With two seats taken out of three, show one left, reject zero, fractions and two more before checkout, accept one, then show a full state. Recheck when payment completes. A pause leaves the URL and existing entries intact. A draft cannot accept public submissions. Count stored registrations even after a refund until removed. The fee remains per submission. Global inventory requires server transactions.
+
+## 2 · Find the right lead and payment (high priority)
+
+An [institute operator](https://www.reddit.com/r/IndiaBusiness/comments/1vv7pnj/built_an_internal_crm_for_my_training_institute/) describes switching between WhatsApp and Excel to follow up. A [tutor's household](https://www.reddit.com/r/SideProject/comments/1rvjhc3/i_built_a_complete_coaching_center_management_app/) also describes scattered records. A [Delhi tournament account](https://www.reddit.com/r/buildinpublic/comments/1waowmm/i_built_a_form_builder_because_google_forms_cant/) describes matching screenshots against registrations. These posts promote products, so treat this as a hypothesis. Avoid inferring demand for a full CRM.
+
+**Story** As a coordinator I can look up an enquiry using a note or payment reference, see who paid and find new enquiries without comparing two exports.
+
+**Check** Search answers, notes, response, order and payment IDs. Combine with status, sort, clear empty results and open a paid entry from the ledger. A failed payment has no submitted response. Refunds change the displayed state. Mark checkout and ledger as simulated.
+
+## 3 · Know where a response went (high priority)
+
+[One Google user](https://support.google.com/docs/thread/337602079/can-t-see-form-responses-in-sheet?hl=en) sees replies inside Forms but no corresponding sheet rows. [Another](https://support.google.com/docs/thread/246352748/form-responses-are-not-appearing-on-linked-form?hl=en) reports a stop during collection despite receipts. These reports establish confusion about delivery, not its cause.
+
+**Story** As an owner I can distinguish a local record from a confirmed append and retry a failed delivery.
+
+**Check** Save locally first. Both submission surfaces use one flow. Show preview, pending, failed and confirmed outcomes accurately. Send columns in header order, keep payment jobs separate, and never report a failed HTTP response as a successful link. Retain a fallback export. Warn before retrying an ambiguous result. No claim of continuous two-way sync.
+
+## 4 · Finish after an interruption (medium priority)
+
+[Typeform respondents need to resume](https://community.typeform.com/build-your-typeform-7/keep-form-progress-based-on-responseid-16832?postid=69633), while [another creator wants saving disabled](https://community.typeform.com/build-your-typeform-7/how-to-disable-the-save-and-return-to-form-later-for-a-specific-survey-3297). Recovery and shared-device privacy pull in different directions.
+
+**Story** As a respondent I can choose to keep my answers through a refresh and clear them before another person uses this tab.
+
+**Check** Opt in to same-tab recovery, discard on request or success, exclude files, consent and hidden answers. Show progress and send keyboard focus to the first invalid answer per [W3C form guidance](https://www.w3.org/WAI/tutorials/forms/notifications/). Cross-device recovery would need an identity and retention policy.
+
+## Validation plan
+
+Test the four tasks with two coordinators, two event organisers and mobile respondents in English and Hinglish. Record completion, wrong-form edits, time to reconcile a payment and whether anyone misreads a mock link as public. Ask respondents what survives refresh before they try it. No interviews, conversion lift or production analytics are claimed here.
+
+## Interface references
+
+[Dashboard shell](https://21st.dev/@isaiahbjork/components/app-dashboard-shell) informed the navigation grouping and [prompt box](https://21st.dev/@johuniq/components/ai-prompt-box) the keyboard and action placement. The components are built for this app. DM Sans is served locally, Lucide supplies consistent controls, and Motion handles view transitions with a reduced-motion alternative.

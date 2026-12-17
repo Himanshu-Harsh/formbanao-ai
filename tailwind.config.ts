@@ -4,13 +4,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        royal: "#6655D9",
-        navy: "#171A35",
-        lavender: "#F3F4FA",
-        slate2: "#555B73",
-        bordergrey: "#E5E7F0",
+        royal: "#C33E0B",
+        navy: "#24231F",
+        lavender: "#F7F6F2",
+        slate2: "#66635E",
+        bordergrey: "#E7E5DF",
       },
-      boxShadow: { soft: "0 10px 30px rgba(23,26,53,.08)" },
+      boxShadow: { soft: "0 2px 4px rgba(44,35,26,.035)" },
     },
   },
   plugins: [],

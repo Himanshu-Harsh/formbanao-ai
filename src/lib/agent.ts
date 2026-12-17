@@ -26,7 +26,7 @@ function field(label: string, type: FieldType, required = true, extra: Partial<F
 }
 
 function amountFrom(prompt: string): number | null {
-  const m = prompt.match(/(?:₹|rs\.?|inr|fee|fees|payment|pay|charge|amount)\D{0,12}(\d[\d,]*)/i)
+  const m = prompt.match(/(?:₹|\b(?:rs|inr|fees?|payment|pay|charge|amount)\b)\D{0,12}(\d[\d,]*)/i)
     || prompt.match(/(\d[\d,]*)\s*(?:₹|rs|rupees|fee)/i);
   return m ? parseInt(m[1].replace(/,/g, ""), 10) : null;
 }
@@ -62,21 +62,21 @@ export function generateFormFromPrompt(prompt: string): { form: FormDef; notes: 
   if (has("batch", "timing", "slot")) fields.push(field("Preferred batch", "radio", true, { options: ["Morning", "Afternoon", "Evening"] }));
   if (has("school", "college")) fields.push(field("School / college name", "text", false));
   if (has("date of birth", "dob", "birth")) fields.push(field("Date of birth", "date"));
-  if (has("age")) fields.push(field("Age", "number"));
+  if (/\bage\b/.test(p)) fields.push(field("Age", "number"));
   if (has("gender")) fields.push(field("Gender", "radio", false, { options: ["Female", "Male", "Other", "Prefer not to say"] }));
   if (has("address", "city", "location")) fields.push(field("Address / city", "longtext", false));
   if (has("date", "appointment", "booking", "workshop", "event")) fields.push(field("Preferred date", "date"));
   if (has("time", "appointment", "booking")) fields.push(field("Preferred time", "time"));
-  if (has("rating", "feedback", "review", "experience", "satisfaction")) fields.push(field("How would you rate your experience?", "rating"));
+  if (has("rating", "feedback", "review", "satisfaction") || (has("experience") && !has("job", "hiring", "resume", "candidate", "years"))) fields.push(field("How would you rate your experience?", "rating"));
   if (has("feedback", "suggestion", "comment", "message", "question")) fields.push(field("Your message / feedback", "longtext", false));
   if (has("resume", "cv", "document", "upload", "photo", "certificate", "marksheet")) fields.push(field(has("resume", "cv") ? "Upload resume" : "Upload document", "file", false, { help: "PDF or image, metadata stored in this local demo" }));
-  if (has("experience", "job", "hiring", "intern")) fields.push(field("Years of experience", "number", false));
+  if (has("years of experience", "job", "hiring", "intern")) fields.push(field("Years of experience", "number", false));
   if (has("company", "organisation", "organization", "business")) fields.push(field("Company / organisation", "text", false));
   if (has("quantity", "seats", "tickets", "members")) fields.push(field("Number of seats / quantity", "number"));
   if (has("hear about", "source", "reference")) fields.push(field("How did you hear about us?", "dropdown", false, { options: ["Google", "Instagram", "Friend / family", "WhatsApp", "Other"] }));
 
   const amount = amountFrom(prompt);
-  if (amount || has("payment", "pay", "fee", "upi", "razorpay", "ticket price")) {
+  if (amount || /\b(payment|pay|fees?|upi|razorpay|ticket price)\b/.test(p)) {
     fields.push(field("Registration fee", "payment", true, { amount: amount ?? 499, help: "Paid securely via Razorpay (simulated locally)" }));
     notes.push(`Added a ₹${amount ?? 499} Razorpay payment field (simulated in local mode).`);
   }
@@ -92,7 +92,7 @@ export function generateFormFromPrompt(prompt: string): { form: FormDef; notes: 
     id: uid("form"),
     slug: `${slugify(title)}-${Math.random().toString(36).slice(2, 6)}`,
     title,
-    description: `Created by FormBanao AI from your instruction. Review the fields, then publish to start collecting responses.`,
+    description: "",
     status: "draft",
     theme: "#6655D9",
     fields,
@@ -107,16 +107,22 @@ export function generateFormFromPrompt(prompt: string): { form: FormDef; notes: 
 
 export function validateFormSchema(form: FormDef): string[] {
   const errors: string[] = [];
+  if (!form || typeof form.title !== "string" || !Array.isArray(form.fields) || form.fields.some(f => !f || typeof f.label !== "string" || (f.options != null && !Array.isArray(f.options)))) return ["Invalid form."];
   if (!form.title.trim()) errors.push("Title is required.");
   if (form.fields.length === 0) errors.push("Add at least one field.");
+  if (form.fields.filter(f => f.type === "payment").length > 1) errors.push("Use one payment field per form.");
+  if (form.limit !== undefined && (!Number.isSafeInteger(form.limit) || form.limit < 1)) errors.push("Enter a positive whole number for capacity.");
+  if (form.limit && form.quantityFieldId && !form.fields.some(f => f.id === form.quantityFieldId && f.type === "number" && !f.condition))
+    errors.push("Select an always-visible number field for seats.");
   const labels = new Set<string>();
   for (const f of form.fields) {
+    if (f.condition && !form.fields.some(parent => parent.id === f.condition?.fieldId)) errors.push(`Check the visibility rule for “${f.label}”.`);
     if (!f.label.trim()) errors.push("Every field needs a label.");
     if (labels.has(f.label.toLowerCase())) errors.push(`Duplicate field label: ${f.label}`);
     labels.add(f.label.toLowerCase());
-    if (["dropdown", "radio", "checkboxes"].includes(f.type) && (!f.options || f.options.filter(Boolean).length < 2))
+    if (["dropdown", "radio", "checkboxes"].includes(f.type) && (!f.options || f.options.some(o => typeof o !== "string" || !o.trim()) || new Set(f.options).size < 2))
       errors.push(`“${f.label}” needs at least 2 options.`);
-    if (f.type === "payment" && (!f.amount || f.amount <= 0)) errors.push(`“${f.label}” needs a payment amount above ₹0.`);
+    if (f.type === "payment" && (!f.amount || !Number.isFinite(f.amount) || f.amount <= 0)) errors.push(`“${f.label}” needs a payment amount above ₹0.`);
     if (safetyCheck(f.label)) errors.push(`“${f.label}” looks like a credential field and is not allowed.`);
   }
   return errors;
@@ -264,7 +270,7 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
     const errors = validateFormSchema(next);
     if (errors.length) return { form, reply: `Can't publish yet: ${errors[0]}`, changed: false };
     next.status = "published"; touch();
-    return { form: next, reply: "Form published. Respondent link is live.", changed: true };
+    return { form: next, reply: "Form published in this browser.", changed: true };
   }
   if (/\b(unpublish|draft karo|draft)\b|ड्राफ्ट/.test(lower)) {
     next.status = "draft"; touch();
@@ -528,11 +534,25 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
   return { form, reply: smartFallback(next, text), changed: false };
 }
 
+export function visibleFields(form: FormDef, answers: Record<string, string>) {
+  return form.fields.filter(field => {
+    const seen = new Set<string>();
+    let current = field;
+    while (current.condition) {
+      const { fieldId, equals } = current.condition;
+      const parent = form.fields.find(f => f.id === fieldId);
+      if (!parent || seen.has(fieldId) || answers[fieldId] !== equals) return false;
+      seen.add(fieldId);
+      current = parent;
+    }
+    return true;
+  });
+}
+
 /** Validate one respondent submission. Returns fieldId -> error. */
 export function validateAnswers(form: FormDef, answers: Record<string, string>): Record<string, string> {
   const errors: Record<string, string> = {};
-  for (const f of form.fields) {
-    if (f.condition && answers[f.condition.fieldId] !== f.condition.equals) continue; // hidden
+  for (const f of visibleFields(form, answers)) {
     const v = (answers[f.id] ?? "").trim();
     if (f.type === "payment") continue; // handled by checkout
     if (f.required && !v) { errors[f.id] = "This field is required."; continue; }

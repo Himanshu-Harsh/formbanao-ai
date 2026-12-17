@@ -30,6 +30,7 @@ export interface LinkedSheet {
   connectedAt: string;
   lastSyncedAt?: string;
   tabs: string[];
+  columns?: string[];
 }
 
 export interface FormDef {
@@ -46,6 +47,9 @@ export interface FormDef {
   demo?: boolean;
   destination: Destination;
   sheet?: LinkedSheet;
+  paused?: boolean;
+  limit?: number;
+  quantityFieldId?: string;
 }
 
 export type ResponseStatus = "New" | "Reviewed" | "Contacted" | "Converted" | "Rejected";
@@ -80,6 +84,7 @@ export interface Payment {
 export interface SyncJob {
   id: string;
   formId: string;
+  recordId?: string;
   kind: "response" | "payment" | "form";
   status: "queued" | "synced" | "failed";
   attempts: number;

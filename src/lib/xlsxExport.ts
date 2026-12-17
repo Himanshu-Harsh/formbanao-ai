@@ -7,7 +7,7 @@ import { summarise } from "./sheets";
  * conditional formatting, summary formulas, print settings.
  */
 export async function exportFormattedXlsx(form: FormDef, responses: FormResponse[], payments: Payment[]) {
-  const ExcelJS = (await import("exceljs")).default;
+  const ExcelJS = (await import("exceljs/dist/exceljs.min.js")).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = "FormBanao AI";
   const navy = "171A35", purple = "6655D9";
@@ -68,14 +68,14 @@ export async function exportFormattedXlsx(form: FormDef, responses: FormResponse
     ...Object.entries(s.byStatus).map(([k, v]) => [`Status: ${k}`, v]),
   ]);
   sum.columns = [{ width: 30 }, { width: 34 }];
-  sum.getCell("B6").numFmt = '"₹"#,##0';
+  sum.getCell("B5").numFmt = '"₹"#,##0';
   styleHeader(sum, 2);
 
   // Payments
   const pay = wb.addWorksheet("Payments");
   const pHeaders = ["Payment ID", "Order ID", "Response ID", "Amount (INR)", "Method", "Status", "Simulated", "Created at"];
   pay.addRow(pHeaders);
-  payments.forEach((p) => pay.addRow([p.paymentId, p.orderId, p.responseId ?? "", p.amount, p.method, p.status, p.simulated ? "Yes (local)" : "No", new Date(p.createdAt)]));
+  payments.forEach((p) => pay.addRow([p.paymentId, p.orderId, p.responseId ?? responses.find(r => r.paymentId === p.paymentId)?.id ?? "", p.amount, p.method, p.status, p.simulated ? "Yes (local)" : "No", new Date(p.createdAt)]));
   pay.columns = pHeaders.map((h) => ({ width: Math.max(16, h.length + 5) }));
   pay.getColumn(4).numFmt = '"₹"#,##0';
   pay.getColumn(8).numFmt = "dd-mmm-yyyy hh:mm";

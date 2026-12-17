@@ -65,23 +65,23 @@ export async function createLinkedSpreadsheet(form: FormDef) {
     ["Total responses", "=COUNTA(Responses!A2:A)"],
     ["Paid payments", '=COUNTIF(Payments!F2:F,"paid")'],
     ["Payment total (INR)", '=SUMIF(Payments!F2:F,"paid",Payments!D2:D)'],
-    ["Converted", '=COUNTIF(Responses!StatusRange,"Converted")'],
+    ["Converted", '=COUNTIF(StatusRange,"Converted")'],
   ];
   await api(`/${spreadsheetId}/values:batchUpdate`, {
     method: "POST",
     body: JSON.stringify({
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       data: [
         { range: "Responses!A1", values: [headers] },
         { range: "Payments!A1", values: [paymentHeaders] },
-        { range: "Summary!A1", values: summaryRows },
+
         { range: "Charts!A1", values: [["Chart data is generated from Responses by FormBanao; pivot-ready columns mirror Responses."]] },
         { range: "Settings!A1", values: [["Form", form.title], ["Form slug", form.slug], ["Destination", form.destination], ["Note", "Header row is protected. Edit Status/Notes only."]] },
       ],
     }),
   });
 
-  const statusCol = headers.indexOf("Status");
+  const statusCol = headers.length - 2;
   const requests: unknown[] = [
     // Freeze + filter + protect header, column widths, header style
     { updateSheetProperties: { properties: { sheetId: sheetIds["Responses"], gridProperties: { frozenRowCount: 1 } }, fields: "gridProperties.frozenRowCount" } },
@@ -104,18 +104,21 @@ export async function createLinkedSpreadsheet(form: FormDef) {
     { addNamedRange: { namedRange: { name: "Payments_Data", range: { sheetId: sheetIds["Payments"], startRowIndex: 1, startColumnIndex: 0, endColumnIndex: paymentHeaders.length } } } },
   ];
   await api(`/${spreadsheetId}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests }) });
+  await api(`/${spreadsheetId}/values/Summary!A1?valueInputOption=USER_ENTERED`, {
+    method: "PUT", body: JSON.stringify({ values: summaryRows }),
+  });
   return { spreadsheetId, url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}`, tabs: SHEET_TABS };
 }
 
-/** Append one response row (USER_ENTERED so dates/numbers parse; IDs stay text-like). */
+/** Append one response row (keep untrusted values literal). */
 export async function appendResponseRow(spreadsheetId: string, row: (string | number)[]) {
-  return api(`/${spreadsheetId}/values/Responses!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+  return api(`/${spreadsheetId}/values/Responses!A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
     method: "POST", body: JSON.stringify({ values: [row] }),
   });
 }
 
 export async function appendPaymentRow(spreadsheetId: string, row: (string | number)[]) {
-  return api(`/${spreadsheetId}/values/Payments!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+  return api(`/${spreadsheetId}/values/Payments!A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
     method: "POST", body: JSON.stringify({ values: [row] }),
   });
 }
