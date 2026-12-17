@@ -9,10 +9,12 @@ interface Props {
   errors?: Record<string, string>;
   onChange: (fieldId: string, value: string) => void;
   readOnly?: boolean;
+  selectedId?: string;
+  onSelect?: (id: string) => void;
 }
 
 /** Renders a form schema for preview + respondent view. */
-export default function FormRenderer({ form, answers, errors = {}, onChange, readOnly }: Props) {
+export default function FormRenderer({ form, answers, errors = {}, onChange, readOnly, selectedId, onSelect }: Props) {
   const visible = visibleFields(form, answers);
   return (
     <div className="space-y-5">
@@ -23,9 +25,10 @@ export default function FormRenderer({ form, answers, errors = {}, onChange, rea
         const required = f.required || Boolean(form.limit && form.quantityFieldId === f.id);
         const attrs = { "aria-invalid": !!err, "aria-describedby": err ? id + "-error" : f.help ? id + "-help" : undefined };
         return (
-          <div key={f.id}>
+          <div key={f.id} id={onSelect ? "preview-" + f.id : undefined} className={selectedId === f.id ? "selected-field" : undefined}
+            onFocus={() => onSelect?.(f.id)} onClick={() => onSelect?.(f.id)}>
             <label htmlFor={id} className="label">
-              {f.label} {required && <span className="text-red-600" aria-label="required">*</span>}
+              {f.label} {required && <span className="text-[var(--rose)]" aria-label="required">*</span>}
             </label>
             {f.type === "longtext" ? (
               <textarea id={id} {...attrs} aria-required={required} className="input" rows={3} value={v} disabled={readOnly}
@@ -40,7 +43,8 @@ export default function FormRenderer({ form, answers, errors = {}, onChange, rea
                 {(f.type === "yesno" ? ["Yes", "No"] : f.options ?? []).map((o, i) => (
                   <button type="button" key={o} id={i === 0 ? id : undefined} {...attrs} disabled={readOnly} aria-pressed={v === o}
                     onClick={() => onChange(f.id, o)}
-                    className={`btn min-h-[44px] border ${v === o ? "bg-royal text-white border-royal" : "bg-white border-bordergrey"}`}>{o}</button>
+                    style={v === o ? { backgroundColor: form.theme, borderColor: form.theme, color: "var(--paper)" } : undefined}
+                    className={`btn min-h-[44px] border ${v === o ? "" : "bg-white border-bordergrey"}`}>{o}</button>
                 ))}
               </div>
             ) : f.type === "checkboxes" ? (
@@ -53,7 +57,8 @@ export default function FormRenderer({ form, answers, errors = {}, onChange, rea
                         const cur = v.split(",").map((s) => s.trim()).filter(Boolean);
                         onChange(f.id, (selected ? cur.filter((x) => x !== o) : [...cur, o]).join(", "));
                       }}
-                      className={`btn min-h-[44px] border ${selected ? "bg-royal text-white border-royal" : "bg-white border-bordergrey"}`}>{o}</button>
+                      style={selected ? { backgroundColor: form.theme, borderColor: form.theme, color: "var(--paper)" } : undefined}
+                      className={`btn min-h-[44px] border ${selected ? "" : "bg-white border-bordergrey"}`}>{o}</button>
                   );
                 })}
               </div>
@@ -62,7 +67,7 @@ export default function FormRenderer({ form, answers, errors = {}, onChange, rea
                 {[1, 2, 3, 4, 5].map((n) => (
                   <button type="button" key={n} id={n === 1 ? id : undefined} {...attrs} disabled={readOnly} aria-label={`${n} star${n > 1 ? "s" : ""}`} aria-pressed={v === String(n)}
                     onClick={() => onChange(f.id, String(n))}
-                    className={`w-11 min-w-0 h-11 rounded-xl border text-xl ${Number(v) >= n ? "bg-amber-100 border-amber-400 text-amber-600" : "bg-white border-bordergrey text-slate2"}`}>★</button>
+                    className={`w-11 min-w-0 h-11 rounded-xl border text-xl ${Number(v) >= n ? "warning border-[var(--gold)]" : "bg-white border-bordergrey text-slate2"}`}>★</button>
                 ))}
               </div>
             ) : f.type === "file" ? (
@@ -75,7 +80,7 @@ export default function FormRenderer({ form, answers, errors = {}, onChange, rea
                 <span className="text-sm">Yes, I agree.</span>
               </label>
             ) : f.type === "payment" ? (
-              <div className="rounded-xl border-2 border-dashed border-royal/50 bg-lavender px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="rounded-xl border-2 border-dashed bg-lavender px-4 py-3 flex flex-wrap items-center justify-between gap-2" style={{ borderColor: form.theme }}>
                 <span className="font-semibold">{formatINR(f.amount ?? 0)}</span>
                 <span className="chip bg-white text-navy">Simulated Razorpay payment</span>
               </div>
@@ -89,7 +94,7 @@ export default function FormRenderer({ form, answers, errors = {}, onChange, rea
             )}
             {f.help && <p id={id + "-help"} className="help">{f.help}</p>}
             {f.type === "file" && <p className="help">{v} Only the file name is saved.</p>}
-            {err && <p id={id + "-error"} className="text-sm text-red-700 mt-1" role="alert">{err}</p>}
+            {err && <p id={id + "-error"} className="text-sm text-[var(--rose)] mt-1" role="alert">{err}</p>}
           </div>
         );
       })}

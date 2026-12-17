@@ -1,5 +1,6 @@
-/* Hallmark · shape: app screen · idea: paper and pencil on an admissions desk */
+/* Hallmark · shape: app screen · idea: paper and pencil on an admissions desk · surface: absolute */
 /* Critique: finish-review by subagent, improved field contrast, mobile controls, date visibility, search continuity and motion. */
+/* Hallmark · waive 7b · surface: absolute · DESIGN.md locks --paper to #ffffff for form paper and workspace panes */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -38,7 +39,7 @@ button, a, input, select, textarea { transition: background-color .18s ease, bor
 .chip { @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold; }
 .label { @apply block text-sm font-semibold text-navy mb-1.5; }
 .help { @apply text-xs text-slate2 mt-1; }
-.sheet-grid th { @apply sticky top-0 bg-navy text-white text-left px-3 py-2 text-xs font-semibold whitespace-nowrap z-10; }
+.sheet-grid th { @apply sticky top-0 bg-lavender text-slate2 text-left px-3 py-2 text-xs font-semibold whitespace-nowrap z-10; }
 .sheet-grid td { @apply px-3 py-2 text-sm border-b border-bordergrey whitespace-nowrap align-top; }
 .sheet-grid tr:nth-child(even) td { background: var(--desk); }
 p, span, h1, h2, h3, td, th, label { overflow-wrap: break-word; }
@@ -58,6 +59,7 @@ h1 { font-size: 30px; }
 h2 { font-size: 20px; }
 svg { flex: none; }
 [aria-invalid=true] { border-color: var(--accent); }
+#workspace { outline: none; }
 .workspace { padding-left: var(--nav); }
 .workspace.collapsed { padding-left: 0; }
 aside { position: fixed; inset: 0 auto 0 0; width: var(--nav); border-right: 1px solid var(--line); }
@@ -83,7 +85,7 @@ nav .new:hover { background: var(--accent); color: var(--paper); }
 .toolbar { height: 65px; gap: 16px; border-bottom: 1px solid var(--line); padding: 0 2.4%; background: var(--paper); }
 .icon-btn { display: grid; place-items: center; width: 38px; height: 38px; color: var(--muted); border-radius: 8px; flex: none; }
 .crumb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 1px solid var(--line); padding-left: 20px; font-size: 15px; font-weight: 650; }
-#workspace { max-width: 1320px; margin: 0 auto; padding: 32px 3.6% 60px; outline: none; }
+.page-content { max-width: 1320px; margin: 0 auto; padding: 32px 3.6% 60px; outline: none; }
 .page-heading { justify-content: space-between; gap: 12px; margin-bottom: 24px; }
 .dashboard { display: grid; gap: 32px; }
 .hero { background: linear-gradient(105deg,var(--peach) 25%,var(--apricot)); border-radius: 20px; position: relative; border: 1px solid var(--edge); isolation: isolate; }
@@ -132,9 +134,6 @@ nav .new:hover { background: var(--accent); color: var(--paper); }
 .form-grid article { grid-template-columns: 1fr auto; }
 .form-grid .more { grid-area: 1/2; }
 .form-grid time { font-size: 12px; }
-.builder-grid { display: grid; grid-template-columns: minmax(318px, 2fr) minmax(0,3fr); grid-template-rows: auto 1fr; gap: 20px; align-items: start; }
-.editor-preview { grid-area: 1/2/3/3; }
-.capacity { background: var(--shade); padding: 12px; border-radius: 10px; font-size: 14px; margin-top: 16px; }
 details summary { font-weight: 600; }
 details[open] summary { color: var(--accent); }
 .toast { position: fixed; z-index: 20; right: 18px; bottom: 18px; background: var(--ink); color: var(--paper); text-align: left; max-width: min(420px,90%); padding: 16px 20px; font-size: 14px; border-radius: 12px; }
@@ -162,7 +161,7 @@ dialog::backdrop { background: var(--overlay); }
   .workspace { padding-left: 0; }
 }
 @media (max-width:750px) {
-  #workspace { padding: 20px 16px 44px; }
+  .page-content { padding: 20px 16px 44px; }
   .hero-content { padding: 24px 20px 20px; width: 100%; }
   .hero-content > :is(h1,p) { max-width: 68%; }
   .hero h1 { font-size: 28px; }
@@ -182,11 +181,6 @@ dialog::backdrop { background: var(--overlay); }
   .form-list time { font-size: 12px; }
   .search { order: 3; width: 100%; }
   .search input { flex: 1; }
-  .editor-chat { order: 0; }
-  .builder-grid { display: flex; flex-direction: column; }
-  .builder-grid > * { width: 100%; min-width: 0; }
-  .editor-fields { order: 2; }
-  .editor-preview { order: 1; }
   .switch { height: 48px; padding: 1px; }
   .switch button,.icon-btn,.response-link { min-width: 44px; min-height: 44px; }
   .switch button { display: grid; place-items: center; }
@@ -212,13 +206,10 @@ progress { appearance: none; border-radius: 8px; overflow: hidden; }
 progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { background: var(--green); }
 progress::-moz-progress-bar { background: var(--green); }
-.editor-preview textarea[aria-label="Form title"] { border-bottom-color: var(--field); field-sizing: content; resize: vertical; min-height: 52px; }
 .positive { background: var(--mint); color: var(--green); }
 .warning { background: var(--yellow); color: var(--gold); }
 .negative { background: var(--pink); color: var(--rose); }
 @media (min-width:1151px) and (max-width:1310px) {
   .template { padding: 12px; font-size: 13px; }
 }
-.editor-chat .max-h-72 { max-height: 200px; }
-.editor-chat .max-h-72:empty { display: none; }
 @media (max-width:360px) { .toolbar > span.ml-auto { font-size: 0; gap: 0; } }

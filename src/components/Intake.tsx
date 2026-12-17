@@ -87,7 +87,7 @@ export default function Intake({ state, form, refresh, navigate }: Props) {
       setNotice("");
       if (remember) clearDraft();
       setDone(response.id); setAnswers({});
-      window.scrollTo(0, 0);
+      (document.getElementById("workspace") ?? window).scrollTo(0, 0);
     } catch { setNotice("Could not save in this browser. Check available storage and try again."); }
   }
 
@@ -127,7 +127,7 @@ export default function Intake({ state, form, refresh, navigate }: Props) {
         setAnswers(next); setErrors({ ...errors, [id]: "" });
       }}/>
       {notice && <p className="mt-4 text-red-800" role="alert">{notice}</p>}
-      <button className="btn-primary w-full mt-6" type="submit">{fee ? "Submit & pay " + formatINR(fee.amount ?? 0) + " (simulation)" : "Submit response"}</button>
+      <button className="btn-primary w-full mt-6" style={{ backgroundColor: form.theme }} type="submit">{fee ? "Submit & pay " + formatINR(fee.amount ?? 0) + " (simulation)" : "Submit response"}</button>
       <p className="help text-center">Stored in this browser{form.sheet?.mode === "google" && form.destination !== "dashboard-only" && " and sent to the owner’s Google Sheet"}. {fee && "One simulated fee per submission."}</p>
     </form>}
     {checkout && !closed && fee && <CheckoutModal amount={fee.amount ?? 0} title={form.title}
