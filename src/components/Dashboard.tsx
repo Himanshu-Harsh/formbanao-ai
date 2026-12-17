@@ -72,9 +72,9 @@ export default function Dashboard({ state, open, update, toast, busy, generate, 
     <section aria-label="Your forms">
       <div className="flex flex-wrap gap-3 items-center mb-4">
         <h2 className="mr-auto">My forms <span className="count">{state.forms.length}</span></h2>
-        <label className="search"><Search size={17}/><input aria-label="Search forms" placeholder="Search forms…" value={query} onChange={e => setQuery(e.target.value)}/>
-          {query && <button aria-label="Clear search" onClick={() => setQuery("")}><X size={16}/></button>}
-        </label>
+        <div className="search"><Search size={17}/><input id="form-search" aria-label="Search forms" placeholder="Search forms…" value={query} onChange={e => setQuery(e.target.value)}/>
+          {query && <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X size={16}/></button>}
+        </div>
         <div className="switch">{[List, LayoutGrid].map((Icon, i) => <button key={i} aria-label={i ? "Grid view" : "List view"} aria-pressed={grid === !!i} onClick={() => setGrid(!!i)}><Icon size={18}/></button>)}</div>
       </div>
       {!forms.length ? <div className="card text-center p-8">{query ? <>No matching forms. <button className="underline" onClick={() => setQuery("")}>Clear search</button></> : "Create your first form above."}</div> :

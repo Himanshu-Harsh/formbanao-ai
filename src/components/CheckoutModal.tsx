@@ -34,7 +34,7 @@ export default function CheckoutModal({ amount, title, onClose, onOutcome }: Pro
             <p className="font-bold text-lg">Razorpay Checkout</p>
             <p className="text-sm text-slate2">{title}</p>
           </div>
-          <span className="chip bg-amber-100 text-amber-800">SIMULATED · LOCAL</span>
+          <span className="chip warning">SIMULATED · LOCAL</span>
         </div>
         <p className="mt-3 text-3xl font-extrabold">{formatINR(amount)}</p>
         <p className="help">This is a local simulation. No real money moves and no bank/UPI app opens.</p>
@@ -45,7 +45,7 @@ export default function CheckoutModal({ amount, title, onClose, onOutcome }: Pro
           ))}
         </div>
         {method === "UPI" && <p className="help mt-3">UPI: in real mode Razorpay shows QR / collect request for apps like GPay, PhonePe, Paytm.</p>}
-        {method === "Card" && <p className="help mt-3">Card: in real mode Razorpay hosts the card fields — never collect card numbers in your own form.</p>}
+        {method === "Card" && <p className="help mt-3">Card: in real mode Razorpay hosts the card fields; never collect card numbers in your own form.</p>}
         <div className="mt-5 space-y-2">
           <button className="btn-primary w-full" disabled={processing} onClick={() => act("paid")}>
             {processing ? "Processing…" : `Pay ${formatINR(amount)} (simulate success)`}
