@@ -78,4 +78,30 @@ describe("Gemini structured edit/clarify", () => {
     if (r.action === "edit")
       expect(r.form.fields.find((f) => f.label === "Subjects / course")?.options).toEqual(["Physics", "Chemistry"]);
   });
+
+  it("supports action=create and auto-merges multiple payment fields into tiered pricing", () => {
+    const r = parseAiEditResponse(JSON.stringify({
+      action: "create",
+      message: "Farewell form ready.",
+      steps: ["Created fields", "Linked hoodie pricing"],
+      form: {
+        title: "College Farewell Registration",
+        description: "Register for farewell",
+        theme: "#C33E0B",
+        style: { template: "fest", surface: "tinted", font: "sans", radius: "pill", header: "banner" },
+        fields: [
+          { id: "n", label: "Student name", type: "text", required: true },
+          { id: "p1", label: "Without Hoodie", type: "payment", required: true, amount: 400 },
+          { id: "p2", label: "With Hoodie", type: "payment", required: true, amount: 750 },
+        ],
+      },
+    }), base);
+    expect(r.action).toBe("create");
+    if (r.action === "create") {
+      expect(r.form.fields.filter((f) => f.type === "payment")).toHaveLength(1);
+      const tier = r.form.fields.find((f) => f.optionPrices);
+      expect(tier?.optionPrices).toEqual({ "Without Hoodie (₹400)": 400, "With Hoodie (₹750)": 750 });
+      expect(r.form.style?.template).toBe("fest");
+    }
+  });
 });

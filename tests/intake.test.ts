@@ -85,6 +85,33 @@ describe("registration and delivery", () => {
     expect(refresh.mock.calls[1][0].syncJobs[0]).toMatchObject({ status: "synced", attempts: 2 });
   });
 
+  it("records dynamic tiered payment amount and excludes hidden hoodie size when not selected", () => {
+    const state = seedState();
+    const { form } = generateFormFromPrompt("Shobhit University farewell registration form with 400 without hoodie and 750 with hoodie");
+    const pkg = form.fields.find((f) => f.optionPrices)!;
+    const size = form.fields.find((f) => f.label === "Hoodie size")!;
+    const name = form.fields[0];
+    const phone = form.fields.find((f) => f.type === "phone")!;
+
+    const withoutHoodie = recordEntry(
+      state,
+      form,
+      { [name.id]: "Riya", [phone.id]: "9876543210", [pkg.id]: "Without Hoodie (₹400)", [size.id]: "M" },
+      { outcome: "paid", method: "UPI" }
+    );
+    expect(withoutHoodie.next.payments[0].amount).toBe(400);
+    expect(withoutHoodie.response?.answers).not.toHaveProperty(size.id);
+
+    const withHoodie = recordEntry(
+      state,
+      form,
+      { [name.id]: "Aarav", [phone.id]: "9876543211", [pkg.id]: "With Hoodie (₹750)", [size.id]: "L" },
+      { outcome: "paid", method: "UPI" }
+    );
+    expect(withHoodie.next.payments[0].amount).toBe(750);
+    expect(withHoodie.response?.answers[size.id]).toBe("L");
+  });
+
   it("rejects real webhooks without a configured secret", async () => {
     vi.stubEnv("PAYMENT_MODE", "razorpay");
     vi.stubEnv("RAZORPAY_WEBHOOK_SECRET", "");

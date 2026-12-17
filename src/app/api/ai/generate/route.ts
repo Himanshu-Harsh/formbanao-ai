@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
         form: local.form,
         command: `Create a brand-new form from this instruction, replacing the draft fields/title/description as needed: ${prompt}`,
       });
-      if (result.action === "edit") {
+      if (result.action === "edit" || result.action === "create") {
         const errors = validateFormSchema(result.form);
         if (!errors.length)
           return NextResponse.json({ form: result.form, notes: [result.message], mode: "gemini" });

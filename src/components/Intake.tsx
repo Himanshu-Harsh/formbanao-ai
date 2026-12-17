@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { CircleCheck, LockKeyhole, RotateCcw } from "lucide-react";
 import { validateAnswers, validateFormSchema, visibleFields } from "@/lib/agent";
 import { capacityError, deliver, Outcome, recordEntry, remaining } from "@/lib/intake";
-import { formatINR } from "@/lib/payments";
+import { formatINR, resolvePaymentAmount } from "@/lib/payments";
+import { accentInk, formSurfaceVars, resolveFormStyle } from "@/lib/themes";
 import { loadState, saveState } from "@/lib/store";
 import { AppState, FormDef } from "@/lib/types";
 import FormRenderer from "./FormRenderer";
@@ -92,7 +93,10 @@ export default function Intake({ state, form, refresh, navigate }: Props) {
   }
 
   const delivery = state.syncJobs.find(j => j.recordId === done);
-  return <section className="card mx-auto max-w-2xl p-5 sm:p-8" style={{ borderTop: "6px solid " + form.theme }}>
+  const payableAmount = resolvePaymentAmount(form, answers);
+  const formStyle = resolveFormStyle(form);
+  const submitInk = accentInk(form.theme);
+  return <section className="form-themed card mx-auto max-w-2xl p-5 sm:p-8" style={formSurfaceVars(form)}>
     {done ? <div className="py-6 text-center space-y-3" role="status">
       <CircleCheck className="mx-auto text-emerald-700" size={46}/>
       <h2 className="text-2xl font-bold">Response saved</h2>
@@ -107,8 +111,18 @@ export default function Intake({ state, form, refresh, navigate }: Props) {
     </div> : closed ? <div role="status" className="text-center py-8"><LockKeyhole className="mx-auto mb-4"/>
       <h2 className="text-xl font-bold">{closed}</h2><p className="mt-2 text-slate2">{form.title}</p></div>
     : <form noValidate onSubmit={e => { e.preventDefault(); submit(); }}>
-      <h2 className="text-2xl sm:text-3xl font-bold">{form.title}</h2>
-      <p className="text-slate2 mt-2">{form.description}</p>
+      {formStyle.header === "banner" && (
+        <div className="ft-banner -mx-5 -mt-5 sm:-mx-8 sm:-mt-8 mb-6 px-5 py-5 sm:px-8">
+          {formStyle.badge && <span className="ft-header-badge mb-2 inline-block">{formStyle.badge}</span>}
+          <h2 className="text-2xl sm:text-3xl font-bold">{form.title}</h2>
+          {form.description && <p className="ft-muted mt-1.5">{form.description}</p>}
+        </div>
+      )}
+      {formStyle.header !== "banner" && <>
+        {formStyle.badge && <span className="ft-header-badge mb-2 inline-block">{formStyle.badge}</span>}
+        <h2 className="text-2xl sm:text-3xl font-bold">{form.title}</h2>
+        <p className="ft-muted mt-2">{form.description}</p>
+      </>}
       {navigate && <p className="help">Test submissions count towards responses and capacity.</p>}
       <div className="flex justify-between gap-2 mt-5 text-sm font-semibold">
         <span>{answered} of {questions.length} answered</span>
@@ -127,10 +141,10 @@ export default function Intake({ state, form, refresh, navigate }: Props) {
         setAnswers(next); setErrors({ ...errors, [id]: "" });
       }}/>
       {notice && <p className="mt-4 text-red-800" role="alert">{notice}</p>}
-      <button className="btn-primary w-full mt-6" style={{ backgroundColor: form.theme }} type="submit">{fee ? "Submit & pay " + formatINR(fee.amount ?? 0) + " (simulation)" : "Submit response"}</button>
-      <p className="help text-center">Stored in this browser{form.sheet?.mode === "google" && form.destination !== "dashboard-only" && " and sent to the owner’s Google Sheet"}. {fee && "One simulated fee per submission."}</p>
+      <button className="btn-primary ft-submit w-full mt-6" style={{ backgroundColor: form.theme, color: submitInk }} type="submit">{fee ? "Submit & pay " + formatINR(payableAmount) + " (simulation)" : "Submit response"}</button>
+      <p className="help ft-muted text-center">Stored in this browser{form.sheet?.mode === "google" && form.destination !== "dashboard-only" && " and sent to the owner’s Google Sheet"}. {fee && "One simulated fee per submission."}</p>
     </form>}
-    {checkout && !closed && fee && <CheckoutModal amount={fee.amount ?? 0} title={form.title}
+    {checkout && !closed && fee && <CheckoutModal amount={payableAmount} title={form.title}
       onClose={() => setCheckout(false)} onOutcome={(outcome, method) => submit({ outcome, method })}/>}
   </section>;
 }

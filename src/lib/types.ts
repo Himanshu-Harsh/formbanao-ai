@@ -11,9 +11,14 @@ export interface FormField {
   type: FieldType;
   required: boolean;
   options?: string[];
+  /** Optional INR price per choice option (tiered tickets / merchandise add-ons). */
+  optionPrices?: Record<string, number>;
   placeholder?: string;
   help?: string;
   amount?: number; // INR, payment fields
+  /** Links a payment field to a choice field whose optionPrices determine the checkout total. */
+  priceFieldId?: string;
+  multiplyByQuantity?: boolean;
   condition?: FieldCondition;
 }
 
@@ -21,6 +26,21 @@ export type FormStatus = "draft" | "published";
 
 /** Where responses go: (1) directly integrated Google Sheet, (2) FormBanao dashboard. */
 export type Destination = "sheets+dashboard" | "sheets-only" | "dashboard-only";
+
+export type FormTemplateId = "classic" | "fest" | "editorial" | "minimal" | "pastel" | "midnight";
+export type FormSurfaceMode = "paper" | "warm" | "tinted" | "dark";
+export type FormFontStyle = "sans" | "serif" | "mono";
+export type FormRadiusStyle = "sharp" | "rounded" | "pill";
+export type FormHeaderStyle = "bar" | "banner" | "clean";
+
+export interface FormStyle {
+  template: FormTemplateId;
+  surface: FormSurfaceMode;
+  font: FormFontStyle;
+  radius: FormRadiusStyle;
+  header: FormHeaderStyle;
+  badge?: string;
+}
 
 export interface LinkedSheet {
   spreadsheetId: string;
@@ -40,6 +60,7 @@ export interface FormDef {
   description: string;
   status: FormStatus;
   theme: string; // accent hex
+  style?: FormStyle;
   fields: FormField[];
   createdAt: string;
   updatedAt: string;

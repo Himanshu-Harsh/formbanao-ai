@@ -1,11 +1,12 @@
 import { applyChatEdit, safetyCheck, validateFormSchema } from "./agent";
-import { FIELD_TYPES, FormDef, FormField, uid } from "./types";
+import { FIELD_TYPES, FormDef, FormField, FormStyle, slugify, uid } from "./types";
+import { FORM_STYLE_PRESETS } from "./themes";
 
 /**
  * Real AI provider path (server-only). Gemini understands arbitrary
- * English/Hindi/Hinglish/Devanagari commands; the local deterministic
- * parser remains the offline fallback. Every AI-returned schema passes
- * validateFormSchema + credential-field blocking before it is applied.
+ * English/Hindi/Hinglish/Devanagari commands (edit, create-from-chat, tiered
+ * pricing, conditional visibility, capacity, and theme styling); the local
+ * parser remains the offline fallback.
  */
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
@@ -17,7 +18,8 @@ export interface ClarificationContext {
 }
 
 export type AiEditResult =
-  | { action: "edit"; form: FormDef; message: string; mode: "gemini" | "local-fallback"; changed: true }
+  | { action: "edit"; form: FormDef; message: string; steps?: string[]; mode: "gemini" | "local-fallback"; changed: true }
+  | { action: "create"; form: FormDef; message: string; steps?: string[]; mode: "gemini" | "local-fallback"; changed: true }
   | { action: "clarify"; question: string; options?: string[]; mode: "gemini" | "local-fallback"; changed: false };
 
 export function geminiConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -31,19 +33,21 @@ export function buildEditPrompt(
   history: { role: string; text: string }[] = []
 ): { system: string; user: string } {
   const system = [
-    "You are FormBanao AI, a form-building agent for Indian users.",
-    "Understand commands in English, Hindi, Hinglish (Roman Hindi) and Devanagari.",
+    "You are FormBanao AI, a complete form-building agent for Indian teams and organisers.",
+    "Understand spoken or typed English, Hindi, Hinglish (Roman Hindi), and Devanagari, including Hindi numbers like 'साढ़े 700' (750), 'डेढ़ सौ' (150), 'ढाई सौ' (250), and voice-typing slips.",
     "Reply with ONLY one JSON object, no markdown fences.",
-    'Either {"action":"edit","form":<full updated form schema>,"message":"<short summary in the user\'s language mix>"}',
-    'or {"action":"clarify","question":"<one specific follow-up question>","options":["<suggested answer>", "..."]}.',
-    "Ask a clarification question whenever the command is vague or ambiguous — for example",
-    '"subjects change karo" must ask which subjects/options they want and list the current options.',
-    "Never guess a vague change. Preserve unrelated fields and existing field IDs exactly.",
-    "Keep the form id, slug, status, destination and sheet unchanged.",
+    'Choose one of three actions:',
+    '1) {"action":"edit","form":<full updated form schema>,"message":"<short summary>","steps":["<step 1>","<step 2>"]}',
+    '2) {"action":"create","form":<brand-new form schema>,"message":"<short summary>","steps":["<step 1>","<step 2>"]}',
+    '3) {"action":"clarify","question":"<one specific follow-up question>","options":["<suggested answer>","..."]}.',
+    "Use action=\"create\" ONLY when the user asks to create/build a brand-new form for a new event or purpose (e.g. 'Shobhit University farewell registration form बनाना है'). Otherwise use action=\"edit\" and preserve unrelated fields and existing field IDs.",
+    "Ask a clarification question ONLY when an edit command is genuinely vague (e.g. 'subjects change karo' without saying which options). Never clarify when the user already gave enough details.",
     "Field types allowed: " + FIELD_TYPES.map((t) => t.value).join(", ") + ".",
     "Choice fields (dropdown/radio/checkboxes) need at least 2 options.",
+    "TIERED PRICING RULE: Never put more than one payment field on a form! For tiered pricing or merch add-ons (e.g. '₹400 without hoodie and ₹750 with hoodie'), create ONE radio/dropdown field with options + optionPrices map (e.g. {\"Without Hoodie (₹400)\":400,\"With Hoodie (₹750)\":750}), optionally a conditional size field (condition: {fieldId:<tierFieldId>, equals:\"With Hoodie (₹750)\"}), and ONE payment field with amount:<minPrice> and priceFieldId:<tierFieldId>.",
+    "CAPACITY & CONDITIONAL LOGIC: You may set form.limit (positive integer), form.quantityFieldId, and field.condition ({fieldId, equals}).",
+    `THEME ENGINE: You may set form.theme (#RRGGBB) and form.style ({template: ${FORM_STYLE_PRESETS.map((p) => p.id).join("|")}, surface: paper|warm|tinted|dark, font: sans|serif|mono, radius: sharp|rounded|pill, header: bar|banner|clean, badge?: string}).`,
     "Never add password, OTP, PIN, CVV, card-number or banking-credential fields.",
-    "Payment fields are Razorpay registration fees in INR only; never invent payment credentials.",
   ].join("\n");
   const user = [
     `Current form schema:\n${JSON.stringify(form)}`,
@@ -57,42 +61,145 @@ export function buildEditPrompt(
   return { system, user };
 }
 
-function sanitizeForm(raw: unknown, current: FormDef): FormDef {
+function sanitizeStyle(raw: unknown, current?: FormStyle): FormStyle | undefined {
+  if (!raw || typeof raw !== "object") return current;
+  const s = raw as Record<string, unknown>;
+  const templates = new Set(["classic", "fest", "editorial", "minimal", "pastel", "midnight"]);
+  const surfaces = new Set(["paper", "warm", "tinted", "dark"]);
+  const fonts = new Set(["sans", "serif", "mono"]);
+  const radii = new Set(["sharp", "rounded", "pill"]);
+  const headers = new Set(["bar", "banner", "clean"]);
+  return {
+    template: templates.has(String(s.template)) ? (s.template as FormStyle["template"]) : current?.template ?? "classic",
+    surface: surfaces.has(String(s.surface)) ? (s.surface as FormStyle["surface"]) : current?.surface ?? "paper",
+    font: fonts.has(String(s.font)) ? (s.font as FormStyle["font"]) : current?.font ?? "sans",
+    radius: radii.has(String(s.radius)) ? (s.radius as FormStyle["radius"]) : current?.radius ?? "rounded",
+    header: headers.has(String(s.header)) ? (s.header as FormStyle["header"]) : current?.header ?? "bar",
+    ...(typeof s.badge === "string" && s.badge.trim() ? { badge: s.badge.trim().slice(0, 48) } : {}),
+  };
+}
+
+function sanitizeForm(raw: unknown, current: FormDef, isCreate = false): FormDef {
   if (!raw || typeof raw !== "object") throw new Error("AI returned no form schema");
   const r = raw as Record<string, unknown>;
   const allowed = new Set(FIELD_TYPES.map((t) => t.value));
   const existingIds = new Set(current.fields.map((f) => f.id));
   const rawFields = Array.isArray(r.fields) ? r.fields : [];
-  const fields: FormField[] = rawFields.map((item) => {
+
+  // Map raw field IDs/labels -> sanitized IDs so conditions & priceFieldId stay valid
+  const idMap = new Map<string, string>();
+  let fields: FormField[] = rawFields.map((item) => {
     const f = (item ?? {}) as Record<string, unknown>;
+    const rawId = typeof f.id === "string" ? f.id : "";
+    const nextId = !isCreate && rawId && existingIds.has(rawId) ? rawId : uid("f");
+    if (rawId) idMap.set(rawId, nextId);
     const type = allowed.has(f.type as never) ? (f.type as FormField["type"]) : "text";
     const options = Array.isArray(f.options)
       ? [...new Set(f.options.map((o) => String(o).trim()).filter(Boolean))]
       : undefined;
+    const optionPrices = f.optionPrices && typeof f.optionPrices === "object"
+      ? Object.fromEntries(
+          Object.entries(f.optionPrices as Record<string, unknown>)
+            .filter(([, v]) => typeof v === "number" && Number.isFinite(v) && v >= 0)
+            .map(([k, v]) => [k, Number(v)])
+        )
+      : undefined;
+    const rawCond = f.condition && typeof f.condition === "object" ? (f.condition as Record<string, unknown>) : null;
+    const condition = rawCond && typeof rawCond.fieldId === "string" && typeof rawCond.equals === "string"
+      ? { fieldId: rawCond.fieldId, equals: rawCond.equals }
+      : undefined;
     return {
-      id: typeof f.id === "string" && existingIds.has(f.id) ? f.id : uid("f"),
+      id: nextId,
       label: String(f.label ?? "").trim(),
       type,
       required: Boolean(f.required),
       ...(options?.length ? { options } : {}),
+      ...(optionPrices && Object.keys(optionPrices).length ? { optionPrices } : {}),
       ...(typeof f.placeholder === "string" && f.placeholder ? { placeholder: f.placeholder } : {}),
       ...(typeof f.help === "string" && f.help ? { help: f.help } : {}),
       ...(type === "payment" && typeof f.amount === "number" ? { amount: f.amount } : {}),
-      ...(f.condition && typeof f.condition === "object"
-        ? { condition: f.condition as FormField["condition"] } : {}),
+      ...(typeof f.priceFieldId === "string" && f.priceFieldId ? { priceFieldId: f.priceFieldId } : {}),
+      ...(typeof f.multiplyByQuantity === "boolean" ? { multiplyByQuantity: f.multiplyByQuantity } : {}),
+      ...(condition ? { condition } : {}),
     };
   });
-  // Drop conditions pointing at fields that no longer exist.
+
+  // Resilient auto-merge: if AI returned multiple payment fields, convert them into one tiered radio + one linked payment field
+  const paymentFields = fields.filter((f) => f.type === "payment");
+  if (paymentFields.length > 1) {
+    const tierOptions = paymentFields.map((p) => `${p.label || "Option"} (₹${p.amount ?? 0})`);
+    const optionPrices = Object.fromEntries(paymentFields.map((p, idx) => [tierOptions[idx], p.amount ?? 0]));
+    const tierField: FormField = {
+      id: uid("f"),
+      label: "Registration package",
+      type: "radio",
+      required: true,
+      options: tierOptions,
+      optionPrices,
+    };
+    const minAmount = Math.min(...paymentFields.map((p) => p.amount ?? 499).filter((n) => n > 0));
+    const singlePay: FormField = {
+      id: paymentFields[0].id,
+      label: "Registration fee",
+      type: "payment",
+      required: true,
+      amount: Number.isFinite(minAmount) ? minAmount : 499,
+      priceFieldId: tierField.id,
+    };
+    fields = [...fields.filter((f) => f.type !== "payment"), tierField, singlePay];
+  }
+
+  // Remap condition.fieldId and priceFieldId to sanitized IDs and drop dangling refs
   const ids = new Set(fields.map((f) => f.id));
-  fields.forEach((f) => { if (f.condition && !ids.has(f.condition.fieldId)) delete f.condition; });
+  fields.forEach((f) => {
+    if (f.condition) {
+      const mapped = idMap.get(f.condition.fieldId) ?? f.condition.fieldId;
+      if (ids.has(mapped)) f.condition.fieldId = mapped;
+      else delete f.condition;
+    }
+    if (f.priceFieldId) {
+      const mapped = idMap.get(f.priceFieldId) ?? f.priceFieldId;
+      if (ids.has(mapped)) f.priceFieldId = mapped;
+      else delete f.priceFieldId;
+    }
+  });
+
+  const title = typeof r.title === "string" && r.title.trim() ? r.title.trim() : current.title;
+  const now = new Date().toISOString();
+  const limit = typeof r.limit === "number" && Number.isSafeInteger(r.limit) && r.limit >= 1 ? r.limit : isCreate ? undefined : current.limit;
+  const rawQty = typeof r.quantityFieldId === "string" ? (idMap.get(r.quantityFieldId) ?? r.quantityFieldId) : undefined;
+  const quantityFieldId = rawQty && ids.has(rawQty) ? rawQty : (!isCreate && current.quantityFieldId && ids.has(current.quantityFieldId) ? current.quantityFieldId : undefined);
+
+  if (isCreate) {
+    return {
+      id: uid("form"),
+      slug: `${slugify(title)}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      description: typeof r.description === "string" ? r.description : "",
+      status: "draft",
+      theme: typeof r.theme === "string" && /^#[0-9a-f]{6}$/i.test(r.theme) ? r.theme : "#6655D9",
+      style: sanitizeStyle(r.style),
+      fields,
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      destination: "sheets+dashboard",
+      ...(limit ? { limit } : {}),
+      ...(quantityFieldId ? { quantityFieldId } : {}),
+    };
+  }
+
   return {
     ...current,
-    title: typeof r.title === "string" && r.title.trim() ? r.title.trim() : current.title,
+    title,
     description: typeof r.description === "string" ? r.description : current.description,
     theme: typeof r.theme === "string" && /^#[0-9a-f]{6}$/i.test(r.theme) ? r.theme : current.theme,
+    style: sanitizeStyle(r.style, current.style),
     fields,
+    limit,
+    quantityFieldId,
     version: current.version + 1,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
   };
 }
 
@@ -108,15 +215,25 @@ export function parseAiEditResponse(text: string, current: FormDef): AiEditResul
       ? data.options.map((o) => String(o).trim()).filter(Boolean).slice(0, 6) : undefined;
     return { action: "clarify", question, options, mode: "gemini", changed: false };
   }
-  if (data.action !== "edit") throw new Error(`AI returned unknown action: ${String(data.action)}`);
-  const form = sanitizeForm(data.form, current);
+  if (data.action !== "edit" && data.action !== "create") {
+    throw new Error(`AI returned unknown action: ${String(data.action)}`);
+  }
+  const isCreate = data.action === "create";
+  const form = sanitizeForm(data.form, current, isCreate);
   const blocked = form.fields.map((f) => safetyCheck(f.label)).find(Boolean);
   if (blocked) throw new Error(blocked);
   const errors = validateFormSchema(form);
   if (errors.length) throw new Error(`AI schema invalid: ${errors.join(" ")}`);
+  const steps = Array.isArray(data.steps)
+    ? data.steps.map((s) => String(s).trim()).filter(Boolean).slice(0, 6)
+    : undefined;
   return {
-    action: "edit", form, mode: "gemini", changed: true,
-    message: typeof data.message === "string" && data.message.trim() ? data.message.trim() : "Form updated.",
+    action: isCreate ? "create" : "edit",
+    form,
+    steps,
+    mode: "gemini",
+    changed: true,
+    message: typeof data.message === "string" && data.message.trim() ? data.message.trim() : isCreate ? "New form created." : "Form updated.",
   };
 }
 
@@ -152,14 +269,13 @@ export async function callGeminiEdit(args: {
   return parseAiEditResponse(text, args.form);
 }
 
-/** Local parser fallback, labelled; vague commands become clarifications. */
+/** Local parser fallback, labelled; supports create-from-chat, edits, and clarifications. */
 export function localFallbackEdit(
   form: FormDef, command: string, context?: ClarificationContext | null
 ): AiEditResult {
   const attempts = context
     ? [`${context.originalCommand} ${context.answer ?? command}`, context.answer ?? command, command]
     : [command];
-  // "subjects change karo" + answer "Physics aur Chemistry" -> set option list.
   if (context) {
     const answer = (context.answer ?? command).trim();
     const choice = form.fields.find((f) => ["dropdown", "radio", "checkboxes"].includes(f.type)
@@ -171,7 +287,16 @@ export function localFallbackEdit(
   }
   for (const attempt of attempts) {
     const r = applyChatEdit(form, attempt);
-    if (r.changed) return { action: "edit", form: r.form, message: r.reply, mode: "local-fallback", changed: true };
+    if (r.changed) {
+      return {
+        action: r.created ? "create" : "edit",
+        form: r.form,
+        message: r.reply,
+        steps: r.steps,
+        mode: "local-fallback",
+        changed: true,
+      };
+    }
   }
   const r = applyChatEdit(form, command);
   return { action: "clarify", question: r.reply, mode: "local-fallback", changed: false };
