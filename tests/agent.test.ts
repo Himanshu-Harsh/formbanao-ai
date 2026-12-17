@@ -43,6 +43,64 @@ describe("chat edits", () => {
   });
 });
 
+describe("Hindi / Hinglish chat edits", () => {
+  const base = generateFormFromPrompt("admission form with student name, class, subjects, parent mobile number").form;
+  const labels = (f: typeof base) => f.fields.map((x) => x.label);
+
+  it("screenshot: 'remove parents section' removes ALL parent fields", () => {
+    expect(labels(base)).toContain("Parent / guardian name");
+    expect(labels(base)).toContain("Parent mobile number");
+    const r = applyChatEdit(base, "remove parents section");
+    expect(r.changed).toBe(true);
+    expect(labels(r.form).some((l) => /parent|guardian/i.test(l))).toBe(false);
+    expect(labels(r.form)).toContain("Student name");
+  });
+  it("screenshot: 'parents mobile number hata do' removes only parent mobile", () => {
+    const r = applyChatEdit(base, "parents mobile number hata do");
+    expect(r.changed).toBe(true);
+    expect(labels(r.form)).not.toContain("Parent mobile number");
+    expect(labels(r.form)).toContain("Parent / guardian name");
+  });
+  it("Devanagari removal: अभिभावक मोबाइल नंबर हटा दो / माता-पिता सेक्शन हटाओ", () => {
+    const r1 = applyChatEdit(base, "अभिभावक मोबाइल नंबर हटा दो");
+    expect(labels(r1.form)).not.toContain("Parent mobile number");
+    const r2 = applyChatEdit(base, "माता-पिता सेक्शन हटाओ");
+    expect(labels(r2.form).some((l) => /parent|guardian/i.test(l))).toBe(false);
+  });
+  it("removal verbs and synonyms: pata hatao, ईमेल निकाल दो, class delete karo", () => {
+    const withAddress = applyChatEdit(base, "address jodo").form;
+    expect(labels(withAddress)).toContain("Address / city");
+    expect(labels(applyChatEdit(withAddress, "pata hatao").form)).not.toContain("Address / city");
+    expect(labels(applyChatEdit(base, "ईमेल निकाल दो").form)).not.toContain("Email address");
+    expect(labels(applyChatEdit(base, "class delete karo").form)).not.toContain("Class");
+    expect(labels(applyChatEdit(base, "विषय हटा दो").form)).not.toContain("Subjects / course");
+  });
+  it("add: email jodo, पता जोड़ो, photo add karo, shulk jodo", () => {
+    const noEmail = applyChatEdit(base, "email hata do").form;
+    expect(labels(applyChatEdit(noEmail, "email jodo").form)).toContain("Email address");
+    expect(labels(applyChatEdit(base, "पता जोड़ो").form)).toContain("Address / city");
+    expect(labels(applyChatEdit(base, "photo add karo").form)).toContain("Upload photo");
+    const fee = applyChatEdit(base, "₹500 shulk jodo");
+    expect(fee.form.fields.find((f) => f.type === "payment")?.amount).toBe(500);
+  });
+  it("required/optional: email zaroori karo, मोबाइल अनिवार्य करो, class optional karo", () => {
+    const r1 = applyChatEdit(base, "email zaroori karo");
+    expect(r1.form.fields.find((f) => f.label === "Email address")?.required).toBe(true);
+    const r2 = applyChatEdit(base, "मोबाइल अनिवार्य करो");
+    expect(r2.form.fields.find((f) => f.label === "Parent mobile number")?.required).toBe(true);
+    const r3 = applyChatEdit(base, "class optional karo");
+    expect(r3.form.fields.find((f) => f.label === "Class")?.required).toBe(false);
+  });
+  it("rename/theme/publish: naam badlo, rang badlo hara, publish karo", () => {
+    expect(applyChatEdit(base, "naam badlo Admission 2027").form.title).toBe("Admission 2027");
+    expect(applyChatEdit(base, "नाम बदलो दाखिला 2027").form.title).toBe("दाखिला 2027");
+    expect(applyChatEdit(base, "rang badlo hara").form.theme).toBe("#0E7C66");
+    expect(applyChatEdit(base, "रंग बदलो नीला").form.theme).toBe("#1D6FB8");
+    expect(applyChatEdit(base, "publish karo").form.status).toBe("published");
+    expect(applyChatEdit(base, "प्रकाशित करो").form.status).toBe("published");
+  });
+});
+
 describe("answer validation", () => {
   const { form } = generateFormFromPrompt("workshop registration with name, email, mobile number");
   it("rejects bad email and mobile", () => {

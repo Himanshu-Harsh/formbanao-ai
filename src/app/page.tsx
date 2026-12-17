@@ -303,7 +303,7 @@ export default function Home() {
             <div className="card p-4 sm:p-5 space-y-3">
               <h2 className="font-extrabold text-lg">AI agent chat</h2>
               <div className="space-y-2 max-h-72 overflow-y-auto" aria-live="polite">
-                {chatLog.length === 0 && <p className="text-sm text-slate2">Try: “Add parent email”, “Remove address”, “Make phone required”, “Rename to Admission 2027”, “Change theme to green”.</p>}
+                {chatLog.length === 0 && <p className="text-sm text-slate2">Try: “Add parent email”, “Parents mobile number hata do”, “ईमेल निकाल दो”, “Email zaroori karo”, “Naam badlo Admission 2027”, “Rang badlo hara”.</p>}
                 {chatLog.map((m, i) => (
                   <p key={i} className={`rounded-xl px-3 py-2 text-sm ${m.role === "you" ? "bg-royal text-white ml-6" : "bg-lavender mr-6"}`}>{m.text}</p>
                 ))}
