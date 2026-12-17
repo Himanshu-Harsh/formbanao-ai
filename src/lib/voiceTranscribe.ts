@@ -1,7 +1,7 @@
 import { BTECH_BRANCHES, COACHING_EXAMS, EDUCATION_BOARDS } from "./nicheRag";
 import { AiMode, DEFAULT_GEMINI_MODEL, DEFAULT_OPENROUTER_MODEL, geminiConfigured, openRouterConfigured } from "./geminiAgent";
 
-export type VoiceLanguageMode = "hinglish" | "hi-IN" | "en-IN";
+export type VoiceLanguageMode = "auto" | "hinglish" | "hi-IN" | "en-IN";
 
 const MAX_AUDIO_BASE64_CHARS = 8_000_000; // ~6 MB binary audio
 
@@ -22,13 +22,13 @@ const DOMAIN_VOCAB = [
   ...EDUCATION_BOARDS,
 ].join(", ");
 
-export function buildTranscribeInstruction(lang: VoiceLanguageMode): string {
+export function buildTranscribeInstruction(lang: VoiceLanguageMode = "auto"): string {
   const modeRule =
     lang === "hi-IN"
       ? "Output Hindi in Devanagari script, keeping English technical/form terms (like B.Tech, CSE, Razorpay, email, hoodie) clear."
       : lang === "en-IN"
         ? "Output natural Indian English."
-        : "Output natural Hinglish (Roman/Latin script for Hindi words mixed with English words, or Devanagari if the speaker used formal Hindi). Keep English nouns like B.Tech CSE, back paper, hoodie, Razorpay in English.";
+        : "Automatically detect the spoken language (English, Hindi, or mixed Hinglish) from the audio. If the speaker speaks English, output English; if Hindi, output Devanagari Hindi or natural Hinglish; if mixed Hinglish, preserve natural Hinglish/English terms (such as B.Tech CSE, back paper, hoodie, Razorpay) accurately without translating.";
   return [
     "Transcribe the user's voice command verbatim for an Indian form builder.",
     modeRule,
@@ -63,7 +63,7 @@ export async function transcribeAudio(args: {
   const env = args.env ?? process.env;
   const doFetch = args.fetchImpl ?? fetch;
   const mimeType = args.mimeType?.trim() || "audio/wav";
-  const lang = args.language ?? "hinglish";
+  const lang = args.language ?? "auto";
   const audioBase64 = args.audioBase64.replace(/^data:[^;]+;base64,/, "").trim();
 
   if (!audioBase64) throw new Error("Audio data is required");

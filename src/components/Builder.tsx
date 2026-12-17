@@ -40,6 +40,7 @@ const THINKING_PHASES = [
 function Copilot({ chat, setChat, chatLog, clarify, sendChat, busy, toast }: Pick<Props, "chat" | "setChat" | "chatLog" | "clarify" | "sendChat" | "busy" | "toast">) {
   const log = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState(0);
+  const [voiceActive, setVoiceActive] = useState(false);
   useEffect(() => {
     if (!busy) { setPhase(0); return; }
     const timer = setInterval(() => setPhase((p) => (p + 1) % THINKING_PHASES.length), 750);
@@ -69,16 +70,21 @@ function Copilot({ chat, setChat, chatLog, clarify, sendChat, busy, toast }: Pic
     <div className="chat-box">
       <textarea id="chat" rows={2} aria-label="Message AI" placeholder={clarify ? "Reply to the question…" : "Describe a form or edit…"} value={chat} onChange={e => setChat(e.target.value)}
         onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }}/>
-      <div className="flex justify-between items-center gap-2 pl-1 flex-wrap">
+      <div className="flex justify-between items-center gap-2 pl-1">
         <VoiceMicButton
-          compact
           value={chat}
           onChange={setChat}
           onAutoSend={(text) => sendChat(text)}
           onError={toast}
+          onActiveChange={setVoiceActive}
           disabled={busy}
         />
-        <button className="btn-primary ml-auto" aria-label="Send" disabled={busy || !chat.trim()} onClick={() => sendChat()}><ArrowUp/></button>
+        {!voiceActive && (
+          <>
+            <span className="text-xs text-slate2 mr-auto">Shift + Enter for new line</span>
+            <button className="btn-primary" aria-label="Send" disabled={busy || !chat.trim()} onClick={() => sendChat()}><ArrowUp/></button>
+          </>
+        )}
       </div>
     </div>
   </>;

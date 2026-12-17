@@ -23,6 +23,7 @@ const icons = [GraduationCap, Presentation, MessageSquareText, CalendarDays, Bri
 
 export default function Dashboard({ state, open, update, toast, busy, generate, query, setQuery, grid, setGrid }: Props) {
   const [prompt, setPrompt] = useState("");
+  const [voiceActive, setVoiceActive] = useState(false);
   const [menu, setMenu] = useState<FormDef | null>(null);
   const forms = state.forms.filter(f => f.title.toLowerCase().includes(query.trim().toLowerCase()));
   function duplicate(form: FormDef) {
@@ -49,19 +50,25 @@ export default function Dashboard({ state, open, update, toast, busy, generate, 
           <textarea id="prompt" rows={2} aria-label="Describe your form" placeholder="Workshop ke liye registration form banao with a ₹500 fee…" value={prompt} onChange={e => setPrompt(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit(); }}/>
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 flex-wrap">
+            {!voiceActive && (
               <span className="flex items-center gap-2 text-xs text-slate2"><Languages size={17}/> English / Hinglish / हिन्दी</span>
+            )}
+            <div className={voiceActive ? "flex flex-1 items-center gap-2" : "flex items-center gap-2"}>
               <VoiceMicButton
+                label="Speak"
                 value={prompt}
                 onChange={setPrompt}
                 onAutoSend={(text) => { if (!busy && text.trim()) generate(text); }}
                 onError={toast}
+                onActiveChange={setVoiceActive}
                 disabled={busy}
               />
+              {!voiceActive && (
+                <button className="generate" disabled={busy} onClick={() => { if (!prompt.trim()) { document.getElementById("prompt")?.focus(); toast("Describe your form or choose a template below."); } }}>
+                  <Sparkles size={17} />{busy ? "Creating…" : "Generate form"}
+                </button>
+              )}
             </div>
-            <button className="generate" disabled={busy} onClick={() => { if (!prompt.trim()) { document.getElementById("prompt")?.focus(); toast("Describe your form or choose a template below."); } }}>
-              <Sparkles size={17} />{busy ? "Creating…" : "Generate form"}
-            </button>
           </div>
         </form>
       </div>
