@@ -271,14 +271,39 @@ export default function Home() {
     finally { setChatBusy(false); }
   };
 
+  const deleteForm = (target: FormDef) => {
+    if (!confirm(`Delete “${target.title || "Untitled form"}” and its local responses, simulated payments and sync history? This cannot be undone.`)) return false;
+    const ok = update((s) => ({
+      forms: s.forms.filter((f) => f.id !== target.id),
+      responses: s.responses.filter((r) => r.formId !== target.id),
+      payments: s.payments.filter((p) => p.formId !== target.id),
+      syncJobs: s.syncJobs.filter((j) => j.formId !== target.id),
+    }));
+    if (!ok) return false;
+    try { sessionStorage.removeItem("formbanao-draft-" + target.id); } catch { /* ignore */ }
+    if (target.id === selectedId || target.id === form?.id) {
+      history.current = [];
+      lastEditRef.current = null;
+      setAnswers({});
+      setPendingClarify(null);
+      setChatLog([]);
+      setChat("");
+      setOpenResponse(null);
+      setSelectedId("");
+      setView("dashboard");
+    }
+    toast("Form deleted.");
+    return true;
+  };
+
   const formResponses = state.responses.filter(r => r.formId === form?.id);
   const formPayments = state.payments.filter(p => p.formId === form?.id);
 
   return (
     <Workspace view={view} form={form} forms={state.forms} open={open} busy={chatBusy}
-      canUndo={!!history.current.length} undo={undo} publish={() => publish()} replaceForm={replaceForm}>
+      canUndo={!!history.current.length} undo={undo} publish={() => publish()} replaceForm={replaceForm} deleteForm={deleteForm}>
       {toastMsg && <button className="toast" onClick={() => setToastMsg("")}><span role="status">{toastMsg}</span> ×</button>}
-      {(view === "dashboard" || !form) && <Dashboard query={query} setQuery={setQuery} grid={grid} setGrid={setGrid} state={state} open={open} update={update} toast={toast} busy={chatBusy} generate={createFromPrompt}/>}
+      {(view === "dashboard" || !form) && <Dashboard query={query} setQuery={setQuery} grid={grid} setGrid={setGrid} state={state} open={open} update={update} toast={toast} busy={chatBusy} generate={createFromPrompt} onDeleteForm={deleteForm}/>}
       {form && <>
         {view === "builder" && <Builder form={form} seats={remaining(form, formResponses)} replaceForm={replaceForm}
           busy={chatBusy} chat={chat} chatLog={chatLog} setChat={setChat} clarify={pendingClarify} sendChat={sendChat}
@@ -311,6 +336,7 @@ export default function Home() {
             oauthBusy={oauthBusy}
             onDisconnectGoogle={disconnectGoogle}
             onReplaceForm={replaceForm}
+            onDeleteForm={() => deleteForm(form)}
             onEraseWorkspace={() => {
               if (confirm("Permanently erase all forms, responses and payments in this browser, including your own?")) {
                 localStorage.removeItem(KEY);

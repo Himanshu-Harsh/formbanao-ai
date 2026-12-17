@@ -17,11 +17,12 @@ interface Props {
   toast: (message: string) => void;
   busy: boolean;
   generate: (prompt: string) => void;
+  onDeleteForm: (form: FormDef) => boolean;
 }
 
 const icons = [GraduationCap, Presentation, MessageSquareText, CalendarDays, BriefcaseBusiness];
 
-export default function Dashboard({ state, open, update, toast, busy, generate, query, setQuery, grid, setGrid }: Props) {
+export default function Dashboard({ state, open, update, toast, busy, generate, onDeleteForm, query, setQuery, grid, setGrid }: Props) {
   const [prompt, setPrompt] = useState("");
   const [voiceActive, setVoiceActive] = useState(false);
   const [menu, setMenu] = useState<FormDef | null>(null);
@@ -35,10 +36,7 @@ export default function Dashboard({ state, open, update, toast, busy, generate, 
     setMenu(null);
   }
   function remove(form: FormDef) {
-    if (!confirm("Delete “" + form.title + "” and its local responses, simulated payments and sync history? This cannot be undone.")) return;
-    if (update(s => ({ forms: s.forms.filter(f => f.id !== form.id), responses: s.responses.filter(r => r.formId !== form.id),
-      payments: s.payments.filter(p => p.formId !== form.id), syncJobs: s.syncJobs.filter(j => j.formId !== form.id) }))) toast("Form deleted.");
-    setMenu(null);
+    if (onDeleteForm(form)) setMenu(null);
   }
 
   return <div className="dashboard">
@@ -109,7 +107,10 @@ export default function Dashboard({ state, open, update, toast, busy, generate, 
               <span className={"status " + status}>{status}</span>
               <button className="response-link" onClick={() => open(f.id, "responses")} aria-label={count + " " + unit + " for " + f.title}>{count} <span>{unit}</span></button>
               <time dateTime={f.updatedAt}>{new Date(f.updatedAt).toLocaleDateString("en-IN", { day:"numeric", month:"short", year:"numeric" })}</time>
-              <button className="icon-btn more" aria-label={"Actions for " + f.title} onClick={() => setMenu(f)}><Ellipsis size={20}/></button>
+              <div className="more flex items-center gap-1">
+                <button className="icon-btn desktop hover:text-[var(--rose)]" aria-label={"Delete " + f.title} title="Delete form" onClick={() => remove(f)}><Trash2 size={17}/></button>
+                <button className="icon-btn" aria-label={"Actions for " + f.title} onClick={() => setMenu(f)}><Ellipsis size={20}/></button>
+              </div>
             </article>;
           })}
         </div>}

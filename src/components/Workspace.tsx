@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState, ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowLeft, ExternalLink, MoreHorizontal, Undo2, Blocks, ChevronDown, CircleHelp, Eye, FileSpreadsheet, HardDrive, Inbox, LayoutDashboard, Menu, PanelLeft, Plus, Settings, Sparkles, Wallet, X } from "lucide-react";
+import { ArrowLeft, ExternalLink, MoreHorizontal, Trash2, Undo2, Blocks, ChevronDown, CircleHelp, Eye, FileSpreadsheet, HardDrive, Inbox, LayoutDashboard, Menu, PanelLeft, Plus, Settings, Sparkles, Wallet, X } from "lucide-react";
 import { FormDef } from "@/lib/types";
 
 const views = {
@@ -22,9 +22,10 @@ interface Props {
   canUndo: boolean;
   publish: () => void;
   replaceForm: (form: FormDef) => void;
+  deleteForm: (form: FormDef) => void;
 }
 
-export default function Workspace({ view, form, forms, open, children, busy, undo, canUndo, publish, replaceForm }: Props) {
+export default function Workspace({ view, form, forms, open, children, busy, undo, canUndo, publish, replaceForm, deleteForm }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
   const help = useRef<HTMLDialogElement>(null);
@@ -91,6 +92,7 @@ export default function Workspace({ view, form, forms, open, children, busy, und
       <button className="icon-btn desktop" aria-label="Test form" title="Test form" aria-pressed={view === "respond"} disabled={busy} onClick={() => go("respond")}><Eye/></button>
       {form.status === "published" && <a className="local-link" aria-label="Open local link" title="Open local link in this browser" href={`/f/${form.slug}`} target="_blank" rel="noreferrer"><ExternalLink/><span>Open local link</span></a>}
       <button className="btn-primary publish" disabled={busy} onClick={publish}>{form.status === "published" && form.paused ? "Reopen" : "Publish"}</button>
+      <button className="icon-btn desktop hover:text-[var(--rose)]" aria-label="Delete form" title="Delete this form" disabled={busy} onClick={() => deleteForm(form)}><Trash2/></button>
       <button className="icon-btn" aria-label="Form actions" title="Form actions" disabled={busy} onClick={() => actions.current?.showModal()}><MoreHorizontal/></button>
       <dialog className="popup" ref={actions} aria-label="Form actions">
         <div className="flex items-start gap-2"><h2 className="flex-1">{form.title || "Untitled form"}</h2>
@@ -103,6 +105,7 @@ export default function Workspace({ view, form, forms, open, children, busy, und
             <button className="btn-ghost" onClick={() => { replaceForm({...form, status: "draft"}); actions.current?.close(); }}>Save as draft</button>
           </>}
           <button className="btn-ghost" onClick={() => { actions.current?.close(); help.current?.showModal(); }}>Help</button>
+          <button className="btn-danger" onClick={() => { actions.current?.close(); deleteForm(form); }}><Trash2 size={16}/>Delete this form</button>
         </div>
       </dialog>
     </header>}

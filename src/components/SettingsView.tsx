@@ -1,4 +1,5 @@
 "use client";
+import { Trash2 } from "lucide-react";
 import { Destination, FormDef } from "@/lib/types";
 
 export type GoogleOAuthStatus = {
@@ -18,10 +19,11 @@ interface Props {
   oauthBusy: boolean;
   onDisconnectGoogle: () => void;
   onReplaceForm: (form: FormDef) => void;
+  onDeleteForm: () => void;
   onEraseWorkspace: () => void;
 }
 
-export default function SettingsView({ form, oauth, oauthBusy, onDisconnectGoogle, onReplaceForm, onEraseWorkspace }: Props) {
+export default function SettingsView({ form, oauth, oauthBusy, onDisconnectGoogle, onReplaceForm, onDeleteForm, onEraseWorkspace }: Props) {
   const cards = [
     {
       title: "AI agent",
@@ -102,7 +104,10 @@ export default function SettingsView({ form, oauth, oauthBusy, onDisconnectGoogl
           ))}
         </div>
         <p className="help mt-2">All modes keep a local copy in this browser. Changes to notes and statuses stay local.</p>
-        <button className="btn-danger mt-4" onClick={onEraseWorkspace}>Erase local workspace</button>
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-border pt-4">
+          <button className="btn-danger" onClick={onDeleteForm}><Trash2 size={16}/>Delete this form</button>
+          <button className="btn-danger" onClick={onEraseWorkspace}>Erase local workspace</button>
+        </div>
       </article>
     </section>
   );
