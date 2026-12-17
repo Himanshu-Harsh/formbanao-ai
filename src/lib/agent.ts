@@ -217,6 +217,37 @@ const REMOVE_RE = /\b(remove|delete|hatao|hatado|hata do|hata|nikalo|nikal do|de
 const ADD_RE = /\b(add|include|jodo|jod do|joddo|add karo|shamil karo|lagao|laga do)\b|जोड़ो|जोड़ दो|जोड़|शामिल करो|लगाओ|लगा दो/;
 const SECTION_RE = /\b(section|group|hissa|wala hissa|sare|saare|sab|all|poora|pura)\b|सेक्शन|हिस्सा|सारे|सब|पूरे|पूरा/;
 
+const CHOICE_TYPES: FieldType[] = ["dropdown", "radio", "checkboxes"];
+const CHANGE_RE = /\b(change|badlo|badal do|badlao|change karo|update karo|edit karo)\b|बदलो|बदल दो|बदलाव/;
+const cleanOption = (raw: string) => raw.trim().replace(/^["'“”]+|["'“”]+$/g, "").replace(/\s+/g, " ")
+  .split(" ").map((w) => /^(class|maths|science|english|hindi|physics|chemistry|biology|morning|afternoon|evening|night)$/i.test(w)
+    ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w).join(" ");
+const quotedText = (text: string) => text.match(/["'“](.+?)["'”]/)?.[1]?.trim() || null;
+function findOption(fields: FormField[], lower: string): { field: FormField; option: string } | null {
+  let best: { field: FormField; option: string } | null = null;
+  for (const f of fields) for (const option of f.options ?? []) {
+    if (lower.includes(option.toLowerCase()) && (!best || option.length > best.option.length)) best = { field: f, option };
+  }
+  return best;
+}
+function choiceClarify(f: FormField): string {
+  const opts = (f.options ?? []).join(", ") || "koi option nahi";
+  const first = f.options?.[0] ?? "Maths";
+  return `“${f.label}” me kya change karna hai? Abhi options hain: ${opts}. ` +
+    `Try: “${f.label.split("/")[0].trim()} me Physics jodo”, “${first} hata do”, ya “${f.label.split("/")[0].trim()} ko Maths, Physics, Chemistry kar do”.`;
+}
+function smartFallback(form: FormDef, instruction: string): string {
+  const choice = form.fields.find((f) => CHOICE_TYPES.includes(f.type));
+  const examples: string[] = [];
+  if (choice) examples.push(`“${choice.label.split("/")[0].trim()} me Physics jodo”`);
+  const contact = form.fields.find((f) => ["email", "phone"].includes(f.type));
+  if (contact) examples.push(`“${contact.label} zaroori karo”`);
+  const fee = form.fields.find((f) => f.type === "payment");
+  examples.push(fee ? `“Registration fee 750 karo”` : `“Address jodo”`);
+  return `Samajh nahi aaya ki “${instruction}” se kya change karun — koi change nahi kiya. ` +
+    `Form me abhi ye fields hain: ${form.fields.map((f) => f.label).join(", ")}. Try: ${examples.slice(0, 3).join(", ")}.`;
+}
+
 export interface ChatEditResult { form: FormDef; reply: string; changed: boolean }
 
 /** Chat editing: add/remove fields, required toggles, rename, theme, publish. English + Hinglish + Hindi. */
@@ -257,6 +288,167 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
   const rename = text.match(/(?:rename(?: it)?(?: karo)? to|rename karo|title(?: is)?|call it|naam badlo|naam badal do|title badlo|नाम बदलो|नाम बदल दो|शीर्षक बदलो)\s+["']?(.+?)["']?$/i);
   if (rename) { next.title = rename[1].trim(); touch(); return { form: next, reply: `Title renamed to “${next.title}”.`, changed: true }; }
 
+  // Description: form ka description badlo ... / विवरण बदलो ...
+  if (/description|vivaran|विवरण/.test(lower)) {
+    const value = quotedText(text) || text.replace(/^.*?(?:description|vivaran|विवरण)\s*(?:badlo|badal do|change karo|change|karo|ko|:)?\s*/i, "").trim();
+    if (!value || /^(badlo|change karo|karo)$/i.test(value))
+      return { form, reply: `Description kya rakhu? Abhi hai: “${next.description}”. Try: “Description badlo Admission open hai, jaldi apply karo”.`, changed: false };
+    next.description = value; touch();
+    return { form: next, reply: `Description updated: “${value}”.`, changed: true };
+  }
+
+  // Placeholder / help text with quoted (or trailing) value
+  if (/placeholder|help text|madad text|नीचे.*लिखो/.test(lower)) {
+    const isHelp = /help text|madad|नीचे/.test(lower);
+    const value = quotedText(text) || text.split(/\b(?:karo|likho|jodo)\b/i).pop()?.trim();
+    const matches = matchFields(next.fields, lower.replace(/placeholder|help text/g, ""));
+    if (!matches.length) return { form, reply: `Kis field ka ${isHelp ? "help text" : "placeholder"}? Try: “Student name ka placeholder 'Apna naam likho' karo”.`, changed: false };
+    if (!value) return { form, reply: `“${matches[0].label}” ke liye kya likhu? Try: “${matches[0].label} ka placeholder 'Yahan likho' karo”.`, changed: false };
+    if (isHelp) matches[0].help = value; else matches[0].placeholder = value;
+    touch();
+    return { form: next, reply: `“${matches[0].label}” ka ${isHelp ? "help text" : "placeholder"} set kiya: “${value}”.`, changed: true };
+  }
+
+  // Fee amount: registration fee 1000 karo / fee badha ke 750 kar do
+  if (conceptsIn(lower).has("fee") && !ADD_RE.test(lower)) {
+    const amount = amountFrom(lower) ?? (lower.match(/(\d[\d,]*)/) ? parseInt(lower.match(/(\d[\d,]*)/)![1].replace(/,/g, ""), 10) : null);
+    if (amount && amount > 0) {
+      let pay = next.fields.find((f) => f.type === "payment");
+      if (!pay) { pay = field("Registration fee", "payment", true, { amount, help: "Paid securely via Razorpay (simulated locally)" }); next.fields.push(pay); }
+      else pay.amount = amount;
+      touch();
+      return { form: next, reply: `“${pay.label}” ₹${amount} kar diya.`, changed: true };
+    }
+    if (CHANGE_RE.test(lower)) {
+      const pay = next.fields.find((f) => f.type === "payment");
+      return { form, reply: `Fee kitni rakhu? Abhi ${pay?.amount ? `₹${pay.amount}` : "koi fee field nahi"} hai. Try: “Registration fee 750 karo”.`, changed: false };
+    }
+  }
+
+  // Duplicate field: email duplicate karo / copy karo
+  if (/\b(duplicate|copy karo|copy|nakal)\b|कॉपी/.test(lower)) {
+    const matches = matchFields(next.fields, lower.replace(/duplicate|copy karo|copy|nakal/g, ""));
+    if (!matches.length) return { form, reply: `Kis field ko duplicate karun? Fields: ${next.fields.map((f) => f.label).join(", ")}.`, changed: false };
+    const src = matches[0];
+    const copy: FormField = JSON.parse(JSON.stringify(src));
+    copy.id = uid("f"); copy.label = `${src.label} (copy)`;
+    next.fields.splice(next.fields.indexOf(src) + 1, 0, copy); touch();
+    return { form: next, reply: `“${src.label}” duplicate kiya as “${copy.label}”.`, changed: true };
+  }
+
+  // Reorder: email ko upar/neeche karo; class ko student name ke baad lao
+  if (/\b(upar|neeche|niche|up|down|baad|pehle|after|before)\b|ऊपर|नीचे|बाद|पहले/.test(lower) && /\b(karo|lao|le jao|move|rakho)\b|करो|लाओ|रखो/.test(lower)) {
+    const mentions = next.fields.map((f) => {
+      const labelAt = lower.indexOf(f.label.toLowerCase());
+      const conceptAt = [...conceptsIn(f.label)].map((c) => {
+        const m = lower.match(CONCEPT_PATTERNS[c]); return m?.index ?? -1;
+      }).filter((i) => i >= 0);
+      return { f, at: labelAt >= 0 ? labelAt : conceptAt.length ? Math.min(...conceptAt) : -1 };
+    }).filter((m) => m.at >= 0).sort((a, b) => a.at - b.at);
+    const src = mentions[0]?.f;
+    if (!src) return { form, reply: `Kis field ko move karun? Try: “Email ko upar karo” ya “Class ko student name ke baad lao”.`, changed: false };
+    const from = next.fields.indexOf(src);
+    const target = mentions.find((m) => m.f.id !== src.id)?.f;
+    next.fields.splice(from, 1);
+    if (target && /baad|after|बाद/.test(lower)) next.fields.splice(next.fields.indexOf(target) + 1, 0, src);
+    else if (target && /pehle|before|पहले/.test(lower)) next.fields.splice(next.fields.indexOf(target), 0, src);
+    else if (/upar|up|ऊपर/.test(lower)) next.fields.splice(Math.max(0, from - 1), 0, src);
+    else next.fields.splice(Math.min(next.fields.length, from + 1), 0, src);
+    touch();
+    return { form: next, reply: `“${src.label}” move kar diya. Naya order: ${next.fields.map((f) => f.label).join(" → ")}.`, changed: true };
+  }
+
+  // Change field type: email ko short text karo, class ko radio karo
+  const TYPE_WORDS: [RegExp, FieldType, string][] = [
+    [/short text|chhota text|छोटा टेक्स्ट/, "text", "Short text"],
+    [/long text|bada text|paragraph|लंबा टेक्स्ट/, "longtext", "Long text"],
+    [/dropdown|drop down|ड्रॉपडाउन/, "dropdown", "Dropdown"],
+    [/radio|single choice|ek choice|रेडियो/, "radio", "Single choice"],
+    [/checkbox|multiple choice|multi choice|चेकबॉक्स/, "checkboxes", "Multiple choice"],
+    [/number field|sirf number|नंबर फील्ड/, "number", "Number"],
+    [/date field|tarikh field|तारीख फील्ड/, "date", "Date"],
+    [/yes ?\/? ?no|haan nahi|हाँ नहीं/, "yesno", "Yes / No"],
+    [/rating|star|रेटिंग/, "rating", "Rating"],
+    [/file upload|upload field|फाइल/, "file", "File upload"],
+  ];
+  const typeHit = TYPE_WORDS.find(([re]) => re.test(lower));
+  if (typeHit && /\b(karo|kar do|banao|change|badlo)\b|करो|बनाओ|बदलो/.test(lower)) {
+    const cleaned = lower.replace(typeHit[0], "").replace(/\bfield\b/g, "");
+    const matches = matchFields(next.fields, cleaned);
+    if (!matches.length) return { form, reply: `Kis field ko ${typeHit[2]} karun? Try: “Class ko dropdown karo”.`, changed: false };
+    const target = matches[0];
+    target.type = typeHit[1];
+    if (CHOICE_TYPES.includes(target.type) && (!target.options || target.options.length < 2))
+      target.options = target.label.toLowerCase().includes("class") ? ["Class 9", "Class 10", "Class 11", "Class 12"] : ["Option 1", "Option 2"];
+    touch();
+    return { form: next, reply: `“${target.label}” ko ${typeHit[2]} kar diya.`, changed: true };
+  }
+
+  // Rename an option: Maths ko Mathematics karo / Maths ka naam Mathematics karo
+  const optHit = findOption(next.fields, lower);
+  if (optHit && /\b(karo|kar do|badlo|rename)\b|करो|बदलो/.test(lower) && !REMOVE_RE.test(lower) && !ADD_RE.test(lower)) {
+    const after = text.slice(lower.indexOf(optHit.option.toLowerCase()) + optHit.option.length)
+      .replace(/^\s*(ka naam|ko|se)?\s*/i, "").replace(/\s*(karo|kar do|badlo|rename karo|करो|बदलो)\s*$/i, "").trim();
+    const isSetList = after.includes(",");
+    if (after && !isSetList && !CHANGE_RE.test(after.toLowerCase())) {
+      const newName = cleanOption(after);
+      optHit.field.options = (optHit.field.options ?? []).map((o) => (o === optHit.option ? newName : o));
+      touch();
+      return { form: next, reply: `“${optHit.field.label}” me “${optHit.option}” ko “${newName}” kar diya. Options: ${optHit.field.options.join(", ")}.`, changed: true };
+    }
+  }
+
+  // Set whole option list: subjects ko Maths, Physics, Chemistry kar do
+  if (CHANGE_RE.test(lower) || /\b(kar do|set karo|set kar do)\b|कर दो/.test(lower)) {
+    const matches = matchFields(next.fields, lower);
+    const choice = matches.find((f) => CHOICE_TYPES.includes(f.type));
+    if (choice) {
+      const listPart = text.replace(/^.*?\b(?:ko|me|mein|में)\b/i, "")
+        .replace(/\s*(kar do|set karo|set kar do|badlo|change karo|change|कर दो|बदलो)\s*$/i, "").trim();
+      const options = listPart.split(/,| aur | and | और /i).map(cleanOption).filter((o) => o.length > 0 && !CHANGE_RE.test(o.toLowerCase()));
+      if (options.length >= 2 && listPart.includes(",")) {
+        choice.options = [...new Set(options)]; touch();
+        return { form: next, reply: `“${choice.label}” ke options set kar diye: ${choice.options.join(", ")}.`, changed: true };
+      }
+      // Vague change on a choice field: clarify with current options (screenshot case)
+      return { form, reply: choiceClarify(choice), changed: false };
+    }
+    if (matches.length) {
+      const f = matches[0];
+      return { form, reply: `“${f.label}” me kya change karna hai? Try: “${f.label} zaroori karo”, “${f.label} ko short text karo”, ya “${f.label} hata do”.`, changed: false };
+    }
+  }
+
+  // Add an option: subjects me Physics jodo / batch me Night jodo / class me Class 9 jodo
+  if (ADD_RE.test(lower)) {
+    const matches = matchFields(next.fields, lower);
+    const choice = matches.find((f) => CHOICE_TYPES.includes(f.type));
+    if (choice && /\b(me|mein|ko)\b|में/.test(lower)) {
+      let value = text
+        .replace(new RegExp(choice.label.split("/")[0].trim(), "ig"), "")
+        .replace(/\b(subjects?|vishay|course|batch|class|kaksha|preferred|options?|me|mein|ko|jodo|jod do|add karo|add|shamil karo|include)\b/gi, "")
+        .replace(/विषय|बैच|कक्षा|में|जोड़ो|जोड़ दो|शामिल करो/g, "")
+        .replace(/\s+/g, " ").trim();
+      if (/^\d+$/.test(value) && /class/i.test(choice.label)) value = `Class ${value}`;
+      value = cleanOption(value);
+      if (!value) return { form, reply: choiceClarify(choice), changed: false };
+      choice.options = choice.options ?? [];
+      if (choice.options.some((o) => o.toLowerCase() === value.toLowerCase()))
+        return { form, reply: `“${value}” pehle se “${choice.label}” me hai. Options: ${choice.options.join(", ")}.`, changed: false };
+      choice.options.push(value); touch();
+      return { form: next, reply: `“${choice.label}” me “${value}” jod diya. Options: ${choice.options.join(", ")}.`, changed: true };
+    }
+  }
+
+  // Remove an option (not the field): Hindi hata do / subjects me se Hindi nikal do
+  if (REMOVE_RE.test(lower) && optHit && !SECTION_RE.test(lower)) {
+    const { field: f, option } = optHit;
+    if ((f.options ?? []).length <= 2)
+      return { form, reply: `“${f.label}” me sirf ${(f.options ?? []).length} options hain, “${option}” hatane se form invalid ho jayega. Pehle ek option jodo: “${f.label.split("/")[0].trim()} me Physics jodo”.`, changed: false };
+    f.options = (f.options ?? []).filter((o) => o !== option); touch();
+    return { form: next, reply: `“${f.label}” se “${option}” hata diya. Options: ${f.options.join(", ")}.`, changed: true };
+  }
+
   // Remove field(s) — verb may come before or after the field (Hinglish/Hindi order)
   if (REMOVE_RE.test(lower)) {
     const wanted = conceptsIn(lower);
@@ -281,7 +473,7 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       touch();
       return { form: next, reply: `Removed ${targets.map((f) => `“${f.label}”`).join(", ")}.`, changed: true };
     }
-    return { form, reply: "I couldn't find that field. Try: “Remove address” or “Parents mobile number hata do”.", changed: false };
+    return { form, reply: `Ye field nahi mila, koi change nahi kiya. ${smartFallback(next, text)}`, changed: false };
   }
 
   // Required / optional: required karo, zaroori karo, अनिवार्य करो, optional karo, zaroori nahi
@@ -293,7 +485,7 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       target.required = makeRequired; touch();
       return { form: next, reply: `“${target.label}” is now ${makeRequired ? "required" : "optional"}.`, changed: true };
     }
-    return { form, reply: "Which field? Try: “Make email required” or “Email zaroori karo”.", changed: false };
+    return { form, reply: `Kis field ko ${makeRequired ? "required" : "optional"} karun? Fields: ${next.fields.map((f) => f.label).join(", ")}. Try: “Email zaroori karo”.`, changed: false };
   }
 
   // Add field: add X / X jodo / X जोड़ो / add karo X
@@ -333,7 +525,7 @@ export function applyChatEdit(form: FormDef, instruction: string): ChatEditResul
       return { form: next, reply: `Added “${label}” as a text field. Change its type in the builder if needed.`, changed: true };
     }
   }
-  return { form, reply: "Try: “Add parent email”, “Remove address”, “Parents mobile number hata do”, “Email zaroori karo”, “Naam badlo Admission 2027”, or “Rang badlo hara”.", changed: false };
+  return { form, reply: smartFallback(next, text), changed: false };
 }
 
 /** Validate one respondent submission. Returns fieldId -> error. */

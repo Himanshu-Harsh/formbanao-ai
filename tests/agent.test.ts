@@ -101,6 +101,58 @@ describe("Hindi / Hinglish chat edits", () => {
   });
 });
 
+describe("natural commands: options and broader edits", () => {
+  const base = generateFormFromPrompt("admission form student name, class, subjects, parent mobile, preferred batch, ₹500 registration fee").form;
+  const field = (f: typeof base, label: string) => f.fields.find((x) => x.label === label);
+
+  it("screenshot: 'subjects change karo' clarifies with current options, no generic fallback", () => {
+    for (const cmd of ["subjects change karo", "subjects badlo", "विषय बदलो"]) {
+      const r = applyChatEdit(base, cmd);
+      expect(r.changed).toBe(false);
+      expect(r.reply).toContain("Subjects / course");
+      expect(r.reply).toContain("Maths");
+      expect(r.reply).toContain("Physics jodo");
+    }
+  });
+  it("option add/remove/set/rename", () => {
+    expect(field(applyChatEdit(base, "subjects me Physics jodo").form, "Subjects / course")?.options).toContain("Physics");
+    expect(field(applyChatEdit(base, "विषय में Physics शामिल करो").form, "Subjects / course")?.options).toContain("Physics");
+    expect(field(applyChatEdit(base, "Hindi hata do").form, "Subjects / course")?.options).not.toContain("Hindi");
+    expect(field(applyChatEdit(base, "Hindi निकाल दो").form, "Subjects / course")?.options).not.toContain("Hindi");
+    expect(field(applyChatEdit(base, "subjects ko Maths, Physics, Chemistry kar do").form, "Subjects / course")?.options)
+      .toEqual(["Maths", "Physics", "Chemistry"]);
+    expect(field(applyChatEdit(base, "batch me Night jodo").form, "Preferred batch")?.options).toContain("Night");
+    expect(applyChatEdit(base, "class me Class 9 jodo").changed).toBe(false); // already exists
+    expect(field(applyChatEdit(base, "class me Class 5 jodo").form, "Class")?.options).toContain("Class 5");
+    expect(field(applyChatEdit(base, "Maths ko Mathematics karo").form, "Subjects / course")?.options).toContain("Mathematics");
+  });
+  it("field type, placeholder, help, description", () => {
+    expect(field(applyChatEdit(base, "email ko short text karo").form, "Email address")?.type).toBe("text");
+    expect(field(applyChatEdit(base, "class ko radio karo").form, "Class")?.type).toBe("radio");
+    expect(field(applyChatEdit(base, "class ko checkbox karo").form, "Class")?.type).toBe("checkboxes");
+    expect(field(applyChatEdit(base, "parent mobile ko number field karo").form, "Parent mobile number")?.type).toBe("number");
+    expect(field(applyChatEdit(base, "student name ka placeholder 'Apna naam likho' karo").form, "Student name")?.placeholder).toBe("Apna naam likho");
+    expect(field(applyChatEdit(base, "email ke neeche help text jodo 'Sahi email likho'").form, "Email address")?.help).toBe("Sahi email likho");
+    expect(applyChatEdit(base, "form ka description badlo Admission open hai").form.description).toBe("Admission open hai");
+  });
+  it("reorder, duplicate, fee amount", () => {
+    const up = applyChatEdit(base, "email ko upar karo").form.fields.map((f) => f.label);
+    expect(up.indexOf("Email address")).toBeLessThan(base.fields.findIndex((f) => f.label === "Email address"));
+    const after = applyChatEdit(base, "class ko student name ke baad lao").form.fields.map((f) => f.label);
+    expect(after.indexOf("Class")).toBe(after.indexOf("Student name") + 1);
+    expect(applyChatEdit(base, "email duplicate karo").form.fields.some((f) => f.label === "Email address (copy)")).toBe(true);
+    expect(field(applyChatEdit(base, "registration fee 1000 karo").form, "Registration fee")?.amount).toBe(1000);
+    expect(field(applyChatEdit(base, "fee badha ke 750 kar do").form, "Registration fee")?.amount).toBe(750);
+  });
+  it("smart fallback names fields and relevant examples, never claims success", () => {
+    const r = applyChatEdit(base, "kuch magic kar do");
+    expect(r.changed).toBe(false);
+    expect(r.reply).toContain("koi change nahi kiya");
+    expect(r.reply).toContain("Subjects");
+    expect(r.reply).toContain("Physics jodo");
+  });
+});
+
 describe("answer validation", () => {
   const { form } = generateFormFromPrompt("workshop registration with name, email, mobile number");
   it("rejects bad email and mobile", () => {

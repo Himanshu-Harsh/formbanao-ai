@@ -88,8 +88,15 @@ npm start          # serve production build
 
 Copy `.env.example` to `.env.local` and fill only what you enable. Never commit secrets.
 
-- **AI:** set `AI_MODE=gemini` + `GEMINI_API_KEY` (or OpenAI), implement the provider call in
-  `src/app/api/ai/generate/route.ts` returning the same schema; `validateFormSchema` remains the gate.
+- **AI (Gemini):** create a key in Google AI Studio (Get API key), then in Vercel project
+  Settings → Environment Variables set `AI_MODE=gemini`, `GEMINI_API_KEY=<owner pastes in Vercel only>`
+  and optionally `GEMINI_MODEL=gemini-3.5-flash-lite`, then redeploy. Chat edits go to
+  `POST /api/ai/edit`: Gemini returns structured JSON — either an edit (full schema, validated by
+  `validateFormSchema` + credential blocking before applying) or a clarification question, which the
+  UI keeps as pending context so the next reply completes the original command. Without a key, or on
+  API failure, the deterministic local parser runs and replies are labelled "Local fallback".
+  Cost/privacy: each generate/edit sends the form schema + command to Google and is billed per token
+  on the owner's Gemini quota; do not put respondent personal data in commands.
 - **Razorpay:** complete Razorpay KYC, set `PAYMENT_MODE=razorpay`, `RAZORPAY_KEY_ID`,
   `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`; point the dashboard webhook to
   `/api/razorpay/webhook`; load Checkout.js with the order ID from create-order and verify the

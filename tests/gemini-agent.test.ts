@@ -1,0 +1,81 @@
+import { describe, expect, it, vi } from "vitest";
+import { generateFormFromPrompt } from "@/lib/agent";
+import {
+  buildEditPrompt, callGeminiEdit, localFallbackEdit, parseAiEditResponse, resolveChatEdit,
+} from "@/lib/geminiAgent";
+
+const base = generateFormFromPrompt("admission form student name, class, subjects, parent mobile, preferred batch").form;
+const geminiReply = (obj: unknown) => ({
+  ok: true, status: 200,
+  json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(obj) }] } }] }),
+}) as Response;
+
+describe("Gemini structured edit/clarify", () => {
+  it("parses clarify response for vague command", () => {
+    const r = parseAiEditResponse(JSON.stringify({
+      action: "clarify",
+      question: "Subjects me kya change karna hai? Abhi Maths, Science, English, Social Science, Hindi, Computer Science hain.",
+      options: ["Physics jodo", "Hindi hata do"],
+    }), base);
+    expect(r.action).toBe("clarify");
+    if (r.action === "clarify") expect(r.options).toContain("Physics jodo");
+  });
+  it("parses edit, preserves IDs/status, validates schema", () => {
+    const edited = JSON.parse(JSON.stringify(base));
+    edited.fields.find((f: { label: string }) => f.label === "Subjects / course").options = ["Physics", "Chemistry"];
+    edited.status = "published"; // AI must not change status
+    const r = parseAiEditResponse(JSON.stringify({ action: "edit", form: edited, message: "Subjects badal diye." }), base);
+    expect(r.action).toBe("edit");
+    if (r.action === "edit") {
+      expect(r.form.fields.find((f) => f.label === "Subjects / course")?.options).toEqual(["Physics", "Chemistry"]);
+      expect(r.form.fields[0].id).toBe(base.fields[0].id);
+      expect(r.form.status).toBe(base.status);
+    }
+  });
+  it("rejects credential fields and invalid schemas", () => {
+    const bad = JSON.parse(JSON.stringify(base));
+    bad.fields.push({ id: "x", label: "OTP", type: "text", required: true });
+    expect(() => parseAiEditResponse(JSON.stringify({ action: "edit", form: bad, message: "ok" }), base)).toThrow();
+    const invalid = JSON.parse(JSON.stringify(base));
+    invalid.fields.find((f: { label: string }) => f.label === "Class").options = ["Only one"];
+    expect(() => parseAiEditResponse(JSON.stringify({ action: "edit", form: invalid, message: "ok" }), base)).toThrow();
+    expect(() => parseAiEditResponse("not json", base)).toThrow();
+  });
+  it("builds prompt with clarification context", () => {
+    const { system, user } = buildEditPrompt(base, "Physics aur Chemistry", {
+      originalCommand: "subjects change karo", question: "Kaun se subjects?", answer: "Physics aur Chemistry",
+    });
+    expect(system).toContain("clarify");
+    expect(user).toContain("subjects change karo");
+    expect(user).toContain("Physics aur Chemistry");
+  });
+  it("calls Gemini REST with key header and JSON mode (mocked)", async () => {
+    const fetchImpl = vi.fn(async () => geminiReply({ action: "clarify", question: "Kaun se subjects chahiye?" }));
+    const r = await callGeminiEdit({ form: base, command: "subjects change karo", apiKey: "test-key", fetchImpl: fetchImpl as never });
+    expect(r.action).toBe("clarify");
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("generativelanguage.googleapis.com");
+    expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("test-key");
+    expect(JSON.parse(init.body as string).generationConfig.responseMimeType).toBe("application/json");
+  });
+  it("falls back to local parser when no key / API fails, labelled", async () => {
+    const noKey = await resolveChatEdit({ form: base, command: "subjects change karo", env: { AI_MODE: "local" } as unknown as NodeJS.ProcessEnv });
+    expect(noKey.mode).toBe("local-fallback");
+    expect(noKey.action).toBe("clarify");
+    const failing = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response);
+    const r = await resolveChatEdit({
+      form: base, command: "subjects me Physics jodo",
+      env: { AI_MODE: "gemini", GEMINI_API_KEY: "k" } as unknown as NodeJS.ProcessEnv, fetchImpl: failing as never,
+    });
+    expect(r.mode).toBe("local-fallback");
+    expect(r.action).toBe("edit");
+  });
+  it("local fallback completes clarification: subjects change karo -> Physics aur Chemistry", () => {
+    const r = localFallbackEdit(base, "Physics aur Chemistry", {
+      originalCommand: "subjects change karo", question: "Kaun se subjects?", answer: "Physics aur Chemistry",
+    });
+    expect(r.action).toBe("edit");
+    if (r.action === "edit")
+      expect(r.form.fields.find((f) => f.label === "Subjects / course")?.options).toEqual(["Physics", "Chemistry"]);
+  });
+});

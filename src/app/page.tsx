@@ -36,6 +36,8 @@ export default function Home() {
   const [prompt, setPrompt] = useState(TEMPLATES[0].prompt);
   const [chat, setChat] = useState("");
   const [chatLog, setChatLog] = useState<{ role: string; text: string }[]>([]);
+  const [pendingClarify, setPendingClarify] = useState<{ originalCommand: string; question: string; options?: string[] } | null>(null);
+  const [chatBusy, setChatBusy] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [checkout, setCheckout] = useState(false);
@@ -121,24 +123,59 @@ export default function Home() {
     update((s) => ({ ...s, forms: s.forms.map((x) => (x.id === next.id ? next : x)) }));
   };
 
-  const createFromPrompt = (text: string) => {
+  const createFromPrompt = async (text: string) => {
     const blocked = safetyCheck(text);
     if (blocked) return toast(blocked);
-    const { form: created, notes } = generateFormFromPrompt(text);
+    setChatBusy(true);
+    let created: FormDef; let notes: string[]; let mode = "local-fallback";
+    try {
+      const res = await fetch("/api/ai/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: text }) });
+      const data = await res.json();
+      if (!res.ok || !data.form) throw new Error(data.error ?? "generate failed");
+      created = data.form; notes = data.notes ?? []; mode = data.mode ?? mode;
+    } catch {
+      const local = generateFormFromPrompt(text);
+      created = local.form; notes = [...local.notes, "Generated with the local parser (AI unavailable)."];
+    } finally { setChatBusy(false); }
     update((s) => ({ ...s, forms: [created, ...s.forms] }));
     setSelectedId(created.id);
-    setAnswers({}); setSubmitted(null);
-    setChatLog(notes.map((n) => ({ role: "agent", text: n })));
+    setAnswers({}); setSubmitted(null); setPendingClarify(null);
+    setChatLog(notes.map((n) => ({ role: "agent", text: `[${mode === "gemini" ? "Gemini" : "Local fallback"}] ${n}` })));
     setView("builder");
     toast(`Form created: ${created.title} (${created.fields.length} fields).`);
   };
 
-  const sendChat = () => {
-    if (!chat.trim()) return;
-    const result = applyChatEdit(form, chat);
-    setChatLog((log) => [...log, { role: "you", text: chat }, { role: "agent", text: result.reply }]);
-    if (result.changed) replaceForm(result.form);
-    setChat("");
+  const sendChat = async (override?: string) => {
+    const command = (override ?? chat).trim();
+    if (!command || chatBusy) return;
+    setChatBusy(true); setChat("");
+    setChatLog((log) => [...log, { role: "you", text: command }]);
+    const context = pendingClarify
+      ? { originalCommand: pendingClarify.originalCommand, question: pendingClarify.question, answer: command }
+      : null;
+    try {
+      const res = await fetch("/api/ai/edit", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ form, command, context, history: chatLog.slice(-6) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "AI edit failed");
+      const label = data.mode === "gemini" ? "Gemini" : "Local fallback";
+      if (data.action === "clarify") {
+        setPendingClarify({ originalCommand: context?.originalCommand ?? command, question: data.question, options: data.options });
+        setChatLog((log) => [...log, { role: "agent", text: `[${label}] ${data.question}` }]);
+      } else {
+        setPendingClarify(null);
+        if (data.form) replaceForm(data.form);
+        setChatLog((log) => [...log, { role: "agent", text: `[${label}] ${data.message}` }]);
+      }
+    } catch {
+      // Offline fallback: local parser, clearly labelled.
+      const result = applyChatEdit(form, context ? `${context.originalCommand} ${command}` : command);
+      if (result.changed) { setPendingClarify(null); replaceForm(result.form); }
+      else setPendingClarify({ originalCommand: context?.originalCommand ?? command, question: result.reply });
+      setChatLog((log) => [...log, { role: "agent", text: `[Local fallback] ${result.reply}` }]);
+    } finally { setChatBusy(false); }
   };
 
   const undo = () => {
@@ -249,7 +286,7 @@ export default function Home() {
               <textarea id="prompt" className="input" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
               <div className="mt-3 flex flex-wrap gap-2">
                 <button className="btn-primary" onClick={() => createFromPrompt(prompt)}>✨ Create form with AI agent</button>
-                <span className="chip bg-lavender text-slate2 self-center">AI_MODE=local · PAYMENT_MODE=simulate · SHEETS_MODE=simulate</span>
+                <span className="chip bg-lavender text-slate2 self-center">AI agent: Gemini when configured, local fallback otherwise · Payments simulated</span>
               </div>
               <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 {TEMPLATES.map((t) => (
@@ -308,11 +345,19 @@ export default function Home() {
                   <p key={i} className={`rounded-xl px-3 py-2 text-sm ${m.role === "you" ? "bg-royal text-white ml-6" : "bg-lavender mr-6"}`}>{m.text}</p>
                 ))}
               </div>
-              <label className="label" htmlFor="chat">Tell the agent what to change</label>
+              {pendingClarify?.options && pendingClarify.options.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {pendingClarify.options.map((o) => (
+                    <button key={o} className="btn-ghost !py-1 text-sm" disabled={chatBusy} onClick={() => sendChat(o)}>{o}</button>
+                  ))}
+                </div>
+              )}
+              {chatBusy && <p className="text-sm text-slate2" role="status">Agent soch raha hai…</p>}
+              <label className="label" htmlFor="chat">{pendingClarify ? "Agent ke sawal ka jawab do" : "Tell the agent what to change"}</label>
               <textarea id="chat" className="input" rows={2} value={chat} onChange={(e) => setChat(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } }} />
               <div className="flex flex-wrap gap-2">
-                <button className="btn-primary" onClick={sendChat}>Send to agent</button>
+                <button className="btn-primary" disabled={chatBusy} onClick={() => sendChat()}>{chatBusy ? "Working…" : "Send to agent"}</button>
                 <button className="btn-ghost" onClick={undo}>Undo</button>
                 <button className="btn-ghost" onClick={() => setShowJson(!showJson)}>{showJson ? "Hide" : "Show"} JSON schema</button>
               </div>
@@ -528,7 +573,7 @@ export default function Home() {
         {view === "settings" && (
           <section className="grid gap-4 lg:grid-cols-3">
             {[
-              { title: "AI agent", mode: "AI_MODE=local", body: "Deterministic local English/Hinglish parser → validated JSON schema. Switch to Gemini/OpenAI structured output via GEMINI_API_KEY / OPENAI_API_KEY; schema validation stays as the safety gate.", status: "Working locally" },
+              { title: "AI agent", mode: "AI_MODE=local", body: "Gemini structured JSON (edit or clarification question) when AI_MODE=gemini + GEMINI_API_KEY are set in server env; deterministic local English/Hinglish parser is the labelled fallback. Schema validation is the safety gate either way.", status: "Gemini-ready, local fallback" },
               { title: "Razorpay payments", mode: "PAYMENT_MODE=simulate", body: "Simulated checkout (UPI/Card/Netbanking/Wallet), order/payment IDs, ledger, refunds. Real mode needs RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET and your KYC.", status: "Simulated" },
               { title: "Google Sheets (primary)", mode: oauth ? `SHEETS_MODE=${oauth.mode}` : "SHEETS_MODE=simulate", body: "Each form links its own spreadsheet; submissions append rows in real time. Connect Google below, then set SHEETS_MODE=google in .env.local for real Sheets sync.", status: oauth?.connected ? `Connected${oauth.email ? ` as ${oauth.email}` : ""}` : form.sheet ? `Linked (${form.sheet.mode})` : "Not connected" },
             ].map((c) => (
